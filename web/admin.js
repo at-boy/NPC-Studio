@@ -4,7 +4,7 @@ const studio=$("#studio"), page=$("#page"), modal=$("#modal"), alertBox=$("#aler
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const when=t=>t?new Date(t).toLocaleString():"";
 const prefix="/api/v1/";
-let data, worlds, wid="default", tab=location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters", timer, serial=0, selected="", working=false;
+let data, worlds, wid="default", tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters", timer, serial=0, selected="", working=false;
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
@@ -52,7 +52,7 @@ function signedOut(){
   draft=null;
   data=null;
   selected="";
-  tab=location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters";
+  tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters";
 }
 async function request(path,body){
   const res=await fetch(path,{cache:"no-store",...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
@@ -605,20 +605,42 @@ function logSummary(logs){
   </div>`;
 }
 
+function filterLogs(rows,status){
+  if(status==="all")return rows.slice();
+  return rows.filter(row=>status==="issues"?["failed","cancelled"].includes(row.status):row.status===status);
+}
+
 function showModelLogs(body){
-  body.innerHTML='<div id="log-summary"></div><div class="stack" id="log-list"></div><button id="older-logs" type="button">Show older entries</button>';
+  body.innerHTML=`<div id="log-summary"></div>
+    <div class="row"><label>Request status<select id="log-filter">
+      <option value="all">All requests</option>
+      <option value="issues">Failed or cancelled</option>
+      <option value="failed">Failed only</option>
+      <option value="cancelled">Cancelled only</option>
+      <option value="complete">Completed only</option>
+    </select></label><small id="log-count" role="status"></small></div>
+    <div class="stack" id="log-list"></div><button id="older-logs" type="button">Show older entries</button>`;
   const summary=$("#log-summary"),list=$("#log-list"),more=$("#older-logs");
+  const filter=$("#log-filter"),count=$("#log-count");
+  const initial=location.hash.split("/")[1];
+  if([...filter.options].some(o=>o.value===initial))filter.value=initial;
+  filter.onchange=()=>{
+    history.replaceState(null,"",location.pathname+location.search+"#logs"+(filter.value==="all"?"":"/"+filter.value));
+    limit=50;
+    refresh(true);
+  };
   let limit=50, previous=-1;
   function refresh(force=false){
     if(!force&&previous===data.logs.length)return;
-    if(!force&&(document.activeElement?.closest("#log-list")||window.scrollY>100)){
+    if(!force&&(document.activeElement?.closest("#log-list")||(filter.value==="all"&&window.scrollY>100))){
       summary.innerHTML=logSummary(data.logs);
       return;
     }
     previous=data.logs.length;
     summary.innerHTML=logSummary(data.logs);
-    const rows=data.logs.slice().reverse().sort((a,b)=>b.time.localeCompare(a.time));
+    const rows=filterLogs(data.logs,filter.value).reverse().sort((a,b)=>b.time.localeCompare(a.time));
     const visible=rows.slice(0,limit);
+    count.textContent=rows.length?"Showing "+visible.length+" of "+rows.length+" matching entries":"No matching entries";
     const existing=new Map(Array.from(list.children,node=>[node.dataset.logId,node]));
     const fragment=document.createDocumentFragment();
     for(const entry of visible){
@@ -1147,8 +1169,8 @@ async function command(cmd,id){
     case "remove-routes":case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
     case "tab":
       if(!canLeave())return;
-      if(["Activity","Chats","Quests"].includes(id)||["#activity","#chats","#quests"].includes(location.hash))
-        history.replaceState(null,"",location.pathname+location.search+(id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Activity"?"#activity":""));
+      if(["Activity","Chats","Quests","Model logs"].includes(id)||location.hash.startsWith("#logs")||["#activity","#chats","#quests"].includes(location.hash))
+        history.replaceState(null,"",location.pathname+location.search+(id==="Model logs"?"#logs":id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Activity"?"#activity":""));
       tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
