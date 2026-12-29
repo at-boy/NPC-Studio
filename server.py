@@ -7,11 +7,12 @@ import os
 import secrets
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from time import time
 
 import engine
+import scenery
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -237,7 +238,7 @@ async def state(wid: str, username: str = ""):
     busy = occupied(d)
     w = d["world"]
     return dict(
-        world=dict(id=wid, name=w["name"]),
+        world=scenery.current(w),
         objects=w["objects"],
         user=u,
         npcs=[
@@ -419,11 +420,11 @@ async def edit(wid: str, section: str, b: dict, req: Request):
             "Wait for active rounds to finish before changing world rules.",
             409,
         )
-        w.update(
-            name=text(b.get("name"), 100, True),
-            rules=text(b.get("rules", ""), 16000),
-            knowledge=text(b.get("knowledge", ""), 16000),
-        )
+        w.update(scenery.validate(w, b, d["sessions"].values()))
+        labels = {p["id"]: p["name"] for p in w["locations"]}
+        for s in d["sessions"].values():
+            if s["status"] == "open" and s.get("location"):
+                s["location_name"] = labels[s["location"]]
     elif section == "sessions":
         s = create_session(d, b, True)
         d["sessions"][s["id"]] = s
@@ -456,7 +457,7 @@ async def history(wid: str, sid: str, username: str):
     return view(authorize(get(wid), sid, username))
 
 
-def inputs(d, s, key):
+def inputs(d, s, key, instant=None):
     p = deepcopy(d["npcs"][key])
     ids = [i for i in [*s["active"], s["user"]] if i]
     if p["private"]:
@@ -496,7 +497,11 @@ def inputs(d, s, key):
                 last_met=met,
             )
         )
-    return p, d["world"], people, d["world"]["objects"], s, providers
+    world = dict(
+        d["world"],
+        scene=scenery.scene(d["world"], s.get("location", ""), instant=instant),
+    )
+    return p, world, people, d["world"]["objects"], s, providers
 
 
 async def generate(wid, sid):
@@ -504,18 +509,33 @@ async def generate(wid, sid):
         while True:
             d = get(wid)
             s = session(d, sid)
-            ids = list(s["active"])
+            instant = datetime.now(timezone.utc)
+            narrator = s.get("narrator", False)
+            ids = ["narrator"] if narrator else list(s["active"])
             streams[sid] = {}
             logs = {}
 
             async def one(i):
                 log = logs[i] = dict(id=uid(), npc=i, session=sid, time=now())
                 try:
-                    choice = await engine.decide(
-                        *deepcopy(inputs(d, s, i)),
-                        lambda value: streams[sid].update({i: value}),
-                        log,
-                    )
+
+                    def partial(value):
+                        streams[sid][i] = value
+
+                    if narrator:
+                        w = d["world"]
+                        choice = await engine.narrate(
+                            w,
+                            scenery.scene(w, s.get("location", ""), True, instant),
+                            s["messages"],
+                            providers,
+                            partial,
+                            log,
+                        )
+                    else:
+                        choice = await engine.decide(
+                            *deepcopy(inputs(d, s, i, instant)), partial, log
+                        )
                     log.update(status="complete", decision=choice)
                     return choice
                 except asyncio.CancelledError:
@@ -538,15 +558,20 @@ async def generate(wid, sid):
                 save(d, extra)
             if not all(choices):
                 s["error"] = (
-                    "Generation failed. No NPC turns committed. See administrator model logs."
+                    "Generation failed. No replies committed. See administrator model logs."
                 )
                 save(d)
                 return
             for key, choice in zip(ids, choices):
+                if narrator:
+                    message(
+                        s, dict(id="narrator", name="World narrator"), choice["speech"]
+                    )
+                    continue
                 apply(d, s, key, choice)
                 d["npcs"][key]["revision"] = uid()
             for key, choice in zip(ids, choices):
-                if choice["leave"]:
+                if not narrator and choice["leave"]:
                     s["active"].remove(key)
                     s["departures"][key] = len(s["messages"])
                     for o in s["offers"]:
@@ -558,7 +583,7 @@ async def generate(wid, sid):
             s["round"] += 1
             s["updated"] = now()
             streams[sid] = {}
-            if len(s["active"]) < (1 if s["user"] else 2) or (
+            if (not narrator and len(s["active"]) < (1 if s["user"] else 2)) or (
                 s["max_rounds"] and s["round"] >= s["max_rounds"]
             ):
                 end(s)
@@ -623,6 +648,7 @@ async def interact(wid: str, sid: str, op: str, b: dict):
     d = get(wid)
     s = authorize(d, sid, b.get("username"))
     if op == "trade":
+        require(not s.get("narrator"), "The narrator cannot trade")
         rid = text(b.get("request_id"), 160, True)
         for record in d["transactions"].values():
             if record.get("request_id") == rid and record["session"] == sid:

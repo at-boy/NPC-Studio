@@ -72,3 +72,21 @@ Send an offer via `POST /sessions/{id}/trade` with username, a unique request_id
 ## Verification
 
 Use Python 3.13 with requirements.txt and pytest installed. Run `python3 -m pytest -q`. Tests use disposable worlds and offline provider streams. The application stores all memories, but sends a bounded recent selection to the model to fit local context limits. The private recall checkbox limits acquired memories and model-developed relationships and goals to the same group. It cannot retract what a participant has already seen.
+
+## Locations, environments and the world narrator
+
+In **Administration → World**, add a public description, optional environmental details and a time zone. Add locations with names, descriptions and surroundings. Each location and event is added to a draft. Choose **Save world** to publish it. End open conversations at a location before deleting it. Existing worlds start with no locations or events. Sessions without a location continue normally.
+
+Events describe what is happening during a time window. They can apply everywhere or to a specific location. Enter a date for a single occurrence or leave it empty to repeat daily. Start times use the world time zone (Europe/Copenhagen by default). Duration is elapsed minutes, up to a week. On a clock change, a repeated local time starts once at its first occurrence. A skipped time shifts forward by the size of the gap. Overlapping events appear together. They change the scene available to the model without forcing character actions or altering inventory.
+
+Players select a location before starting a conversation. **Scene details** shows the current environment and events. NPCs receive the world description, their current surroundings and applicable active events. The entire group shares one clock reading per round.
+
+**Ask world narrator** starts a separate conversation with no NPC reservation. The narrator receives the world's shared lore, rules, locations, current events and its own recent conversation with that user. It cannot trade, change NPC state or look up private conversations. Its transcript is saved with the user's history and can be inspected by admins. Keep world content concise enough for your model's context window and keep secrets out of public descriptions.
+
+For the API, read the current scene and location IDs from GET /state. Add the optional location ID as the location field when creating a session. To ask the narrator, POST the following body to /sessions and use the returned session ID with the ordinary messages endpoint.
+
+```json
+{"username":"Robin","narrator":true}
+```
+
+World settings use POST /admin/world with description, environment, timezone, locations and events. Arrays replace the existing list when supplied. Each location has id, name, description and environment. Each event has id, name, description, location, date, time and minutes. Use empty strings for global location and daily date. IDs may be omitted on new entries and must be retained for later edits.

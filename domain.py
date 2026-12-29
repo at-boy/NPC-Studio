@@ -40,12 +40,21 @@ def occupied(d):
 
 
 def create_session(d, body, admin):
-    ids = body.get("npcs")
+    narrator = body.get("narrator", False)
+    require(
+        type(narrator) == bool and not (admin and narrator), "Narrator requires a user"
+    )
+    location = text(body.get("location", ""), 80)
+    label = next(
+        (p["name"] for p in d["world"]["locations"] if p["id"] == location), ""
+    )
+    require(not location or label, "Unknown location")
+    ids = body.get("npcs", [])
     require(
         isinstance(ids, list)
         and all(isinstance(i, str) and i in d["npcs"] for i in ids)
         and len(ids) == len(set(ids))
-        and len(ids) > int(admin),
+        and (not ids if narrator else len(ids) > int(admin)),
         "Select distinct characters",
     )
     require(not occupied(d).intersection(ids), "A character is already busy", 409)
@@ -61,6 +70,9 @@ def create_session(d, body, admin):
         user=user.get("id", ""),
         username=user.get("name", ""),
         npcs=ids,
+        narrator=narrator,
+        location=location,
+        location_name=label,
         active=list(ids),
         status="open",
         round=0,

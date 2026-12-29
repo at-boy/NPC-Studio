@@ -63,6 +63,11 @@ class Store:
         for file in self.root.glob("worlds/*/world.json"):
             folder = file.parent
             w = read(file)
+            w.setdefault("description", "")
+            w.setdefault("environment", "")
+            w.setdefault("timezone", "Europe/Copenhagen")
+            for key in ("locations", "events"):
+                w[key] = read(folder / f"{key}.json", [])
             for key in ("rules", "knowledge", "objects"):
                 w[key] = read(folder / f"{key}.json")
             data = dict(
@@ -101,10 +106,13 @@ def documents(data):
     w = data["world"]
     base = "worlds/" + w["id"] + "/"
     files = {
-        "world": dict(id=w["id"], name=w["name"], version=1),
+        "world": {
+            k: w[k]
+            for k in ("id", "name", "version", "description", "environment", "timezone")
+        },
         "log-index": data["logs"],
     }
-    for key in ("knowledge", "objects", "rules"):
+    for key in ("knowledge", "objects", "rules", "locations", "events"):
         files[key] = w[key]
     for kind in ("users", "npcs"):
         fields = ["inventory"] + (NPC_FIELDS if kind == "npcs" else [])
@@ -120,7 +128,7 @@ def documents(data):
         files[prefix + "session"] = {k: v for k, v in s.items() if k != "messages"}
         files[prefix + "transcript"] = s["messages"]
         if s["user"]:
-            for npc in s["npcs"]:
+            for npc in ["narrator"] if s.get("narrator") else s["npcs"]:
                 end = s["departures"].get(npc)
                 files[f"users/{s['user']}/conversations/{npc}/{key}"] = s["messages"][
                     :end
@@ -132,7 +140,19 @@ def documents(data):
 
 def new_world(key, name):
     return dict(
-        world=dict(id=key, name=name, version=1, knowledge="", rules="", objects=[]),
+        world=dict(
+            id=key,
+            name=name,
+            version=1,
+            knowledge="",
+            rules="",
+            objects=[],
+            description="",
+            environment="",
+            timezone="Europe/Copenhagen",
+            locations=[],
+            events=[],
+        ),
         users={},
         npcs={},
         sessions={},

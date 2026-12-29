@@ -24,7 +24,7 @@ const nameField=v=>field("name","Name",v,"text","required");
 const details=(title,body)=>`<details><summary>${esc(title)}</summary><div class="stack">${body}</div></details>`;
 const submit=label=>`<button class="primary">${esc(label)}</button>`;
 const empty=text=>`<p class="card hint">${esc(text)}</p>`;
-const passport=id=>[...data.npcs,...data.users].find(n=>n.id===id)?.name||id;
+const passport=id=>id==="narrator"?"Narrator":[...data.npcs,...data.users].find(n=>n.id===id)?.name||id;
 const quantities=items=>Object.entries(items||{}).map(([id,q])=>q+" × "+(data.objects.find(o=>o.id===id)?.name||id)).join(", ")||"Nothing";
 const provider=(v,override=false)=>`<label>Provider<select name="provider">${override?option("","App default",v):""}${option("llama.cpp","llama.cpp",v)}${option("ollama","Ollama",v)}</select></label>`;
 function toast(msg,error=false){
@@ -43,6 +43,8 @@ function signedOut(){
   studio.hidden=true;
   $("#gate").hidden=false;
   $("#login").reset();
+  dirty=false;
+  draft=null;
   data=null;
   selected="";
   tab="Characters";
@@ -80,7 +82,98 @@ async function load(poll=false){
   $("#worlds").innerHTML=`<select aria-label="World" id="switch">${worlds.map(w=>option(w.id,w.name,wid)).join("")}</select>`;
   $("nav").innerHTML=Object.entries(icons).map(([t,d])=>`<button data-cmd="tab" data-id="${t}" class="${t===tab?"active":""}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg>${t}</button>`).join("");
   $("nav .active").scrollIntoView({block:"nearest",inline:"nearest"});
+  dirty=false;
+  draft=null;
   render();
+}
+// Keep location and schedule edits in a single draft until Save world.
+let draft,dirty=false;
+function markDirty(){
+  dirty=true;
+  $("#draftStatus").textContent="Unsaved changes";
+}
+function canLeave(){
+  return !dirty||confirm("Discard the unsaved world changes?");
+}
+window.addEventListener("beforeunload",e=>{
+  if(dirty){e.preventDefault();e.returnValue=true}
+});
+function locationSelect(locations,value="",fallback="No specific location"){
+  return `<label>Location<select name="location">${option("",fallback,value)}${locations.map(l=>option(l.id,l.name,value)).join("")}</select></label>`;
+}
+function worldEditor(body,w){
+  draft={locations:[...(w.locations||[])],events:[...(w.events||[])]};
+  const zones=Intl.supportedValuesOf?.("timeZone")||[];
+  body.innerHTML=`<form class="stack" data-form="world">
+    <section class="card stack">
+      <div class="grid">${nameField(w.name)}
+        ${field("timezone","Time zone · IANA",w.timezone||"Europe/Copenhagen","text","required list=zones")}
+        <datalist id="zones">${["UTC",...zones].map(z=>option(z,z)).join("")}</datalist></div>
+      <div class="grid">${field("description","Description",w.description,"area")}${field("environment","Environment",w.environment,"area")}</div>
+      <div class="grid">${field("knowledge","Shared knowledge",w.knowledge,"area")}${field("rules","World rules",w.rules,"area")}</div>
+    </section>
+    <section class="card stack">
+      <div class="row"><h2>Locations</h2>${button("+ Add location","locations")}</div>
+      <div id="locations" class="stack"></div>
+    </section>
+    <section class="card stack">
+      <div class="row"><h2>Events</h2>${button("+ Add event","events")}</div>
+      <small>Events follow the world time zone. Leave the date blank for an event that repeats daily.</small>
+      <div id="events" class="stack"></div>
+    </section>
+    <div class="actions"><small id="draftStatus" role="status">Save all changes together</small>${submit("Save world")}</div>
+  </form>`;
+  body.querySelector("form").oninput=markDirty;
+  renderLore();
+}
+function renderLore(){
+  for(const kind of ["locations","events"]){
+    $("#"+kind).innerHTML=draft[kind].map(r=>{
+      const place=r.location?draft.locations.find(l=>l.id===r.location)?.name:"Everywhere";
+      const schedule=kind==="events"?
+        `<small>${esc(place)} · ${esc(r.date||"Daily")} · ${esc(r.time)} · ${esc(r.minutes)} min</small>`:"";
+      return `<article class="row lore"><div><h3>${esc(r.name)}</h3>${schedule}
+        <p class="hint">${esc(r.description)}</p>${kind==="locations"?`<small>${esc(r.environment)}</small>`:""}</div>
+        <div class="inline">${button("Edit",kind,r.id)}${button("Remove","remove-"+kind,r.id,"danger")}</div></article>`;
+    }).join("")||`<small>No ${kind} yet.</small>`;
+  }
+}
+function editLore(kind,id){
+  const r=draft[kind].find(entry=>entry.id===id)||{};
+  const event=kind==="events";
+  popup((id?"Edit ":"Add ")+(event?"event":"location"),nameField(r.name)+
+    field("description","Description",r.description,"area")+
+    (event?locationSelect(draft.locations,r.location,"Everywhere")+
+      `<div class="grid">${field("date","Date · leave blank for daily",r.date,"date")}
+      ${field("time","Start time",r.time||"12:00","time","step=60 required")}</div>`+
+      field("minutes","Duration in minutes",r.minutes??60,"number","required min=1 max=10080 step=1"):
+      field("environment","Environment",r.environment,"area")),
+    kind,id,"Apply to draft");
+}
+function removeLore(kind,id){
+  if(kind==="locations"&&draft.events.some(e=>e.location===id)){
+    throw Error("Move or remove events at this location first.");
+  }
+  const row=draft[kind].find(r=>r.id===id);
+  if(row&&confirm("Remove “"+row.name+"” from this draft?")){
+    draft[kind]=draft[kind].filter(r=>r.id!==id);
+    markDirty();
+    renderLore();
+  }
+}
+function applyLore(kind,body){
+  body.name=body.name.trim();
+  if(!body.name)throw Error("Enter a name.");
+  if(kind==="events")body.minutes=Number(body.minutes);
+  if(body.id){
+    draft[kind]=draft[kind].map(r=>r.id===body.id?{...r,...body}:r);
+  }else{
+    body.id=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,"0")).join("");
+    draft[kind].push(body);
+  }
+  modal.close();
+  markDirty();
+  renderLore();
 }
 function render(){
   const titles={
@@ -99,7 +192,7 @@ function render(){
       ${button("Edit character","npc",n.id)}</article>`).join("")||empty("Create a character to begin your world.")}</div>`;
   }else if(tab==="Sessions"){
     if(selected)return showSession();
-    body.innerHTML=field("filter","Find by character or username","","search");
+    body.innerHTML=field("filter","Find by participant or location","","search");
     body.insertAdjacentHTML("beforeend",data.sessions.slice().sort((a,b)=>b.updated.localeCompare(a.updated)).map(s=>`<article class="card row">
       <div><h3>${esc(sessionName(s))}</h3><small>${esc(when(s.updated))} · Round ${s.round} · ${esc(s.status)}</small></div>
       ${button("View session","session",s.id)}</article>`).join("")||empty("Sessions and transcripts will appear here."));
@@ -110,8 +203,7 @@ function render(){
       <div><h3>${esc(o.name)}</h3><small>${esc(users?quantities(o.inventory):o.description)}</small></div>
       ${button(users?"Edit inventory":"Edit object",users?"inventory":"object",o.id)}</article>`).join("")||empty(users?"Users appear after entering chat.":"Create an object before assigning it to an inventory.");
   }else if(tab==="World"){
-    const w=data.world;
-    body.innerHTML=`<form class="card stack" data-form="world">${nameField(w.name)}${field("knowledge","Shared knowledge",w.knowledge,"area")}${field("rules","World rules",w.rules,"area")}${submit("Save world")}</form>`;
+    worldEditor(body,data.world);
   }else if(tab==="Model logs"){
     body.innerHTML=data.logs.slice().sort((a,b)=>b.time.localeCompare(a.time)).map(l=>`<div class="card row"><div><strong>${esc(passport(l.npc))}</strong> · ${esc(when(l.time))}<br><small>${esc(l.id)}</small></div>${button("Inspect","log",l.id)}</div>`).join("")||empty("Model calls will appear here.");
   }else{
@@ -122,13 +214,13 @@ function render(){
       ${field("password","New administrator password","","password","required autocomplete=new-password")}${field("confirm","Repeat new password","","password","required autocomplete=new-password")}${submit("Change password")}</form></div>`;
   }
 }
-function sessionName(s){return [s.username,...s.npcs.map(passport)].filter(Boolean).join(" · ")}
+function sessionName(s){return [s.username,s.narrator?"Narrator":"",...s.npcs.map(passport),s.location_name].filter(Boolean).join(" · ")}
 function showSession(){
   const s=data.sessions.find(o=>o.id===selected);
   if(!s){selected="";return render()}
   const controls=[button("← All sessions","back")];
   if(s.status==="open"){
-    if(!s.username){
+    if(!s.username&&!s.narrator){
       if(s.running)controls.push(button("Pause","pause",s.id));
       else if(!s.busy)controls.push(button("Step","step",s.id),button("Run","run",s.id,"primary"));
     }
@@ -138,7 +230,7 @@ function showSession(){
   const lines=s.messages.map(m=>`<article class="card"><strong>${esc(m.name)}</strong> · <small>${esc(when(m.time))}</small><p><em>${esc(m.action)}</em></p><p>${esc(m.speech)}</p></article>`);
   for(const [id,text] of Object.entries(s.partial||{}))lines.push(empty(passport(id)+" · Draft · "+text));
   $("#body").innerHTML=`<div class="inline">${controls.join("")}</div><h2>${esc(sessionName(s))}</h2>
-    <p>${s.running?"Running":s.busy?"Thinking…":esc(s.status)} · Round ${s.round}${s.username?"":" / "+s.max_rounds} · Present NPCs · ${esc(s.active.map(passport).join(", ")||"None")}</p>
+    <p>${s.running?"Running":s.busy?"Thinking…":esc(s.status)} · Round ${s.round}${s.username||s.narrator?"":" / "+s.max_rounds}${s.narrator?" · Narrated scene":" · Present NPCs · "+esc(s.active.map(passport).join(", ")||"None")}</p>
     ${s.error?empty(s.error):""}
     ${s.offers.map(o=>empty(passport(o.sender)+" → "+passport(o.target)+" · "+quantities(o.give)+" for "+quantities(o.want)+" · "+o.status)).join("")}
     ${lines.reverse().join("")||empty("This transcript is empty.")}`;
@@ -200,7 +292,9 @@ function npcEditor(n={}){
 }
 async function command(cmd,id){
   switch(cmd){
-    case "tab":tab=id;selected="";return load();
+    case "locations":case "events":return editLore(cmd,id);
+    case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
+    case "tab":if(!canLeave())return;tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
     case "npc":return npcEditor(data.npcs.find(n=>n.id===id));
@@ -215,6 +309,7 @@ async function command(cmd,id){
     case "start":return popup("NPC conversation",`
       <small>Select at least two available characters. Start paused, then step through individual rounds or run automatically.</small>
       ${data.npcs.map(n=>`<label class="inline"><input type="checkbox" name="npcs" value="${esc(n.id)}" ${n.busy?"disabled":""}>${esc(n.name)}${n.busy?" · Busy":""}</label>`).join("")}
+      ${locationSelect(data.world.locations||[])}
       ${field("topic","Conversation topic","","area")}${field("max_rounds","Round limit",10,"number","required min=1")}`,"sessions","","Create session");
     case "log":{
       const detail=await request(base()+"logs/"+encodeURIComponent(id));
@@ -238,6 +333,15 @@ async function save(form){
     return load();
   }
   if(form.dataset.id)body.id=form.dataset.id;
+  if(kind==="locations"||kind==="events")return applyLore(kind,body);
+  if(kind==="create"&&!canLeave())return;
+  if(kind==="world"){
+    body={...body,...draft};
+    const fresh=await request(base()+"state");
+    if(Object.keys(body).some(k=>JSON.stringify(fresh.world[k])!==JSON.stringify(data.world[k]))){
+      throw Error("The world changed while you were editing. Copy your changes and refresh.");
+    }
+  }
   let url=base()+kind;
   if(kind==="password"){
     if(body.password!==body.confirm)throw Error("Passwords do not match.");
@@ -284,6 +388,7 @@ async function save(form){
     }
   }
   const result=await request(url,body);
+  if(kind==="world")dirty=false;
   if(kind==="create"){wid=result.id||wid;$("#page").replaceChildren()}
   if(kind==="sessions")selected=result.id;
   modal.close();
@@ -303,13 +408,15 @@ document.addEventListener("click",e=>{
   if(btn)guard(()=>command(btn.dataset.cmd,btn.dataset.id));
 });
 $("#worlds").onchange=e=>guard(async()=>{
+  if(!canLeave()){e.target.value=wid;return}
   const previous=wid;
   wid=e.target.value;
   selected="";
   try{await load()}catch(err){wid=previous;e.target.value=previous;throw err}
 });
-$("#refresh").onclick=()=>guard(()=>load());
+$("#refresh").onclick=()=>guard(()=>canLeave()&&load());
 $("#logout").onclick=()=>guard(async()=>{
+  if(!canLeave())return;
   await request(prefix+"admin/logout",{});
   signedOut();
 });

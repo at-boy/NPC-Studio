@@ -118,3 +118,28 @@ input,textarea{font-size:16px}
 #party button:hover{text-decoration:underline}
 #log:empty{min-height:10px}
 #modal #alert{position:sticky;bottom:0}
+
+#scene{margin-top:22px;border-block:1px solid var(--edge);padding:11px 0}
+#scene+#roster{margin-top:20px}
+.setting,.sceneInfo{display:flex;align-items:center;gap:14px}
+.setting select{flex:1;max-width:330px;font-size:15px;padding:8px 10px}
+#narrate{margin-left:auto;color:var(--wine);border:1px solid #87374455}
+.sceneInfo{width:100%;border-radius:0;text-align:left;color:var(--text);font-size:13px;font-weight:400;padding:9px 0 2px}
+.sceneInfo span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sceneInfo b{font-size:12px;font-weight:600;white-space:nowrap;color:var(--wine)}
+#currentScene{background:#eee7d9;padding:7px 5%}
+#party h2{display:flex;align-items:center;gap:10px;font-size:20px;white-space:nowrap}
+#party h2 svg{width:22px;color:var(--wine)}
+#sceneDetails h3{margin:17px 0 5px;color:var(--wine);font:21px var(--serif)}
+#sceneDetails{overflow-wrap:anywhere}
+#sceneDetails p{margin:6px 0}
+#sceneDetails strong{display:block;margin-top:12px}
+#send{margin-left:auto}
+@media(max-width:620px){
+  .setting{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
+  .setting select{width:100%;max-width:none;font-size:16px}
+  #narrate{grid-column:1/-1;width:100%;padding:8px}
+  #party h2{font-size:17px;gap:5px}
+  #log{padding-block:14px}
+}
+@media(max-width:360px){#party h2 svg{display:none}}
