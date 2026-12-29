@@ -7,6 +7,7 @@ import fcntl
 from functools import lru_cache
 import hashlib
 import logging
+import json
 import os
 import secrets
 from contextlib import asynccontextmanager
@@ -193,7 +194,7 @@ async def review(d, p, section, b):
         require(p["status"] == "draft" or available_npc(p), "Resident is sleeping", 409)
     reviews[key] = asyncio.current_task()
     log = dict(
-        id=uid(), npc=key, session="", time=now(), purpose=section, status="cancelled"
+        id=uid(), npc=key, session="", time=now(), world_time=activity.local(w), purpose=section, status="cancelled"
     )
     try:
         snapshot = deepcopy(p)
@@ -722,11 +723,42 @@ async def state(wid: str, username: str = ""):
     )
 
 
+def exchange_times(record, path, trial_mode):
+    # Older trial time came from the simulated clock. Ordinary servers used UTC.
+    world = record.get("world_time") or (record.get("time") if trial_mode else None)
+    if not world:
+        try:
+            content = record["request"]["messages"][-1]["content"]
+            local = json.loads(content)["world"]["scene"]["local_time"]
+            if datetime.fromisoformat(local).tzinfo is not None:
+                world = local
+        except (KeyError, IndexError, TypeError, ValueError):
+            pass
+    real = record.get("real_time") or (None if trial_mode else record.get("time"))
+    source = "request" if real else None
+    if not real:
+        event = record.get("final_event") or {}
+        try:
+            if event.get("created_at"):
+                stamp = datetime.fromisoformat(event["created_at"])
+                if stamp.tzinfo is None:
+                    raise ValueError
+            else:
+                stamp = datetime.fromtimestamp(event["created"], timezone.utc)
+            real, source = stamp.isoformat(), "provider"
+        except (ValueError, KeyError, TypeError, OSError, AttributeError, OverflowError):
+            if path.is_file():
+                real = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+                source = "saved"
+    return dict(world_time=world, real_time=real, real_time_source=source)
+
+
 @lru_cache(maxsize=16384)
-def exchange_metrics(path):
+def exchange_summary(path, trial_mode):
     # Exchange files are immutable after commit. Never rewrite historical logs.
     try:
-        return engine.metrics_for(read(path, {}))
+        record = read(path, {})
+        return dict(metrics=engine.metrics_for(record), **exchange_times(record, path, trial_mode))
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         logging.warning("Invalid model statistics in %s", path)
         return {}
@@ -734,7 +766,7 @@ def exchange_metrics(path):
 
 def log_summary(wid, row):
     path = db.root / f"worlds/{wid}/model-logs/{row['id']}.json"
-    return dict(row, metrics=exchange_metrics(path))
+    return dict(row, **exchange_summary(path, LAB))
 
 
 @app.get(A + "/state")
@@ -764,8 +796,9 @@ async def manage(wid: str, req: Request):
 async def log(wid: str, key: str, req: Request):
     auth(req)
     require(key in get(wid)["logs"], "Missing log", 404)
-    record = read(db.root / f"worlds/{wid}/model-logs/{key}.json")
-    return dict(record, metrics=engine.metrics_for(record))
+    path = db.root / f"worlds/{wid}/model-logs/{key}.json"
+    record = read(path)
+    return {**record, "metrics": engine.metrics_for(record), **exchange_times(record, path, LAB)}
 
 
 @app.post(W + "/users", dependencies=[Depends(player_clock)])
@@ -1346,7 +1379,7 @@ async def generate(wid, sid):
             pending_memory = []
 
             async def one(i):
-                log = logs[i] = dict(id=uid(), npc=i, session=sid, time=now())
+                log = logs[i] = dict(id=uid(), npc=i, session=sid, time=now(), world_time=activity.local(d["world"]))
                 try:
 
                     def partial(value):

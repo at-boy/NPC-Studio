@@ -119,6 +119,7 @@ async def commit(
         npc=p["id"],
         session=session,
         time=now(),
+        world_time=activity.local(d["world"]),
         purpose="experience",
         action_log=row["log"],
         status="cancelled",

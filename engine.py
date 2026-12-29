@@ -375,7 +375,7 @@ async def _generate(npc,providers,context,schema,system,partial,log,transport):
             type="json_schema", json_schema=dict(name="decision", strict=True, schema=schema)))
     else:
         request.update(think=False, format=schema, options=dict(temperature=0.65, num_predict=800, num_ctx=8192))
-    log.update(provider=name, request=request, response="")
+    log.update(provider=name, request=request, response="", real_time=datetime.now(timezone.utc).isoformat())
     started = perf_counter()
     log["metrics"] = {"request_bytes": len(_json(request).encode())}
     try:

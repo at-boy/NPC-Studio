@@ -44,6 +44,7 @@ def test_model_measurements(llama):
 
     generate(log,serve,"llama.cpp" if llama else "ollama")
     m=log["metrics"]
+    assert engine.datetime.fromisoformat(log["real_time"]).tzinfo is not None
     assert m["elapsed_ms"]>=m["first_content_ms"]>=0
     assert m["response_bytes"]==4 and m["request_bytes"]==sizes[0]
     assert m["stream_bytes"]==sum(map(len,chunks))
@@ -65,6 +66,7 @@ def test_failure_retains_transfer_stats():
     with pytest.raises(httpx.HTTPStatusError):
         generate(log, lambda req:httpx.Response(503,stream=Body([b"busy"])))
     m=log["metrics"]
+    assert engine.datetime.fromisoformat(log["real_time"]).tzinfo is not None
     assert m["http_status"]==503 and m["elapsed_ms"]>=0 and m["stream_bytes"]==4
     assert "first_content_ms" not in m and "tokens_per_second" not in m
 

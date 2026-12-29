@@ -634,19 +634,30 @@ function showModelLogs(body){
   refresh();
 }
 
+function modelLogTimes(l){
+  const format=(value,timeZone)=>{
+    if(!value||!Number.isFinite(Date.parse(value)))return "Unavailable";
+    return new Date(value).toLocaleString(undefined,{timeZone,dateStyle:"medium",timeStyle:"long",hourCycle:"h23"});
+  };
+  const source=l.real_time_source==="provider"?" · provider timestamp":
+    l.real_time_source==="saved"?" · approximate file save time":"";
+  return `<div><small>World time · ${esc(format(l.world_time,data.world.timezone||"UTC"))}</small></div>
+    <div><small>Real time · ${esc(format(l.real_time))}${source}</small></div>`;
+}
 function modelLogCard(l){
   const m=l.metrics;
   const stats=m?[
-    ["Time",elapsed(m.elapsed_ms)],["First text",elapsed(m.first_content_ms)],
+    ["Elapsed",elapsed(m.elapsed_ms)],["First text",elapsed(m.first_content_ms)],
     ["Input",metric(m.prompt_tokens," tokens")],["Output",metric(m.output_tokens," tokens")],
     ["Speed",metric(m.tokens_per_second," tokens/s")],
     [m.reconstructed?"Est. request":"Request",metric(m.request_bytes," B")],
     ["Response",metric(m.response_bytes," B")]
   ].filter(([,v])=>v!=="Unavailable").map(([label,v])=>`<small>${label} <strong>${esc(v)}</strong></small>`).join(""):"";
   return `<article class="card">
-    <div class="row"><div><strong>${esc(passport(l.npc))}</strong> · ${esc(when(l.time))}
+    <div class="row"><div><strong>${esc(passport(l.npc))}</strong>
       <br><small>${esc([l.purpose,l.status,l.id].filter(Boolean).join(" · "))}</small></div>
       ${button("Inspect","log",l.id)}</div>
+    ${modelLogTimes(l)}
     <div class="inline">${stats||"<small>Summary unavailable · Inspect for recorded details</small>"}</div>
   </article>`;
 }
@@ -1189,7 +1200,7 @@ async function command(cmd,id){
     }
     case "log":{
       const detail=await request(base()+"logs/"+encodeURIComponent(id));
-      return popup("Model exchange",`${modelMetrics(detail.metrics)}<h3>Raw exchange</h3><pre>${esc(JSON.stringify(detail,null,2))}</pre>`);
+      return popup("Model exchange",`${modelLogTimes(detail)}${modelMetrics(detail.metrics)}<h3>Raw exchange</h3><pre>${esc(JSON.stringify(detail,null,2))}</pre>`);
     }
     case "back":selected="";return load();
     case "session":selected=id;return load();
