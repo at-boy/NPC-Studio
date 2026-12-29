@@ -1,6 +1,6 @@
 """Individual props and containers, separate from the fungible inventory ledger."""
 
-from domain import person, require, text
+from domain import person, receipt, require, text
 from store import now, uid
 
 _FLAGS = dict(
@@ -240,6 +240,10 @@ def options(d, p):
         t = types[key]
         if quantity and t["portable"] and not t["unique"]:
             add("Place one " + t["name"] + " from inventory", "deposit", key)
+            if t["tradeable"]:
+                for q in recipients:
+                    if q["inventory"].get(key, 0) < 10**9:
+                        add(f"Give 1 {t['name']} to {q['name']}", "give_stack", key, q["id"])
 
     for x in rows:
         key = x["id"]
@@ -260,7 +264,7 @@ def options(d, p):
             if mine:
                 op = "append" if raw["entries"] else "write"
                 add(("Append to " if op == "append" else "Write in ") + title, op, key)
-        if not x["consumable"] or (mine and held and empty):
+        if not x["consumable"] or (mine and held and empty and not x["unique"]):
             add("Use " + title, "use", key)
         if not mine or not x["portable"] or key in protected:
             continue
@@ -309,6 +313,16 @@ def act(d, p, b):
     actor = p["id"]
     items = d["items"]
     types = _types(d)
+    if op == "give_stack":
+        other = person(d, target)
+        p["inventory"][key] -= 1
+        if not p["inventory"][key]:
+            del p["inventory"][key]
+        other["inventory"][key] = other["inventory"].get(key, 0) + 1
+        p["revision"], other["revision"] = uid(), uid()
+        title = types[key]["name"]
+        receipt(d, other, p, f"Received 1 {title} from {p['name']}.")
+        return dict(id=key, message=f"Gave 1 {title} to {other['name']}.")
     if op == "deposit":
         item = create(d, dict(type=key, holder=place, owner=actor))
         p["inventory"][key] -= 1
@@ -379,6 +393,7 @@ def act(d, p, b):
             result["message"] = f"Stored {title}."
         elif op == "give":
             item.update(holder="person:" + target, owner=target)
+            receipt(d, person(d, target), p, f"Received {title} from {p['name']}.")
             result["message"] = f"Gave {title} to {person(d, target)['name']}."
         else:
             require(False, "Unknown operation")

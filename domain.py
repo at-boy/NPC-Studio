@@ -158,6 +158,13 @@ def inventory(d, values):
     return values
 
 
+def receipt(d, recipient, other, text):
+    # Short-lived, audience-scoped evidence only. The recipient chooses what to retain.
+    if recipient["id"] in d["npcs"]:
+        event = dict(group=[recipient["id"], other["id"]], text=text, receipt=True)
+        recipient["feedback"] = (recipient.get("feedback", []) + [event])[-3:]
+
+
 def trade(d, s, actor, b):
     op = b.get("operation")
     require(op in ("offer", "counter", "accept", "reject"), "Unknown trade")
@@ -174,6 +181,13 @@ def trade(d, s, actor, b):
         "Invalid trade partner",
     )
     a, other = person(d, actor), person(d, target)
+
+    require(
+        actor in [*s["active"], s["user"]] and a and other
+        and a.get("location", "") == other.get("location", "") == s.get("location", ""),
+        "Both trade partners must still be here",
+        409,
+    )
 
     def owns(p, items):
         require(
@@ -210,6 +224,8 @@ def trade(d, s, actor, b):
     else:
         offer = old
         if op == "accept":
+            inventory(d, old["give"])
+            inventory(d, old["want"])
             require(
                 not any(
                     o["id"] in (old["give"] | old["want"])
@@ -245,18 +261,28 @@ def trade(d, s, actor, b):
                 for k, v in dst.items():
                     stock[k] = stock.get(k, 0) + v
         old["status"] = "accepted" if op == "accept" else "rejected"
-    message(
-        s,
-        a,
-        action=dict(
+    if op == "accept":
+        names = {obj["id"]: obj["name"] for obj in d["world"]["objects"]}
+
+        def summary(person, received, given):
+            def listing(stock):
+                return ", ".join(f"{n} {names[k]}" for k, n in stock.items())
+            parts = []
+            if received:
+                parts.append(f"Received {listing(received)} from {person['name']}.")
+            if given:
+                parts.append(f"Gave {listing(given)} to {person['name']}.")
+            return " ".join(parts)
+
+        action = summary(other, offer["give"], offer["want"])
+        receipt(d, other, a, summary(a, offer["want"], offer["give"]))
+    else:
+        action = dict(
             offer="Offers a trade to ",
             counter="Makes a counteroffer to ",
-            accept="Accepts the offer from ",
             reject="Declines the offer from ",
-        )[op]
-        + other["name"]
-        + ".",
-    )
+        )[op] + other["name"] + "."
+    message(s, a, action=action)
     return dict(
         session=s["id"], actor=actor, operation=op, offer=dict(offer), time=now()
     )
