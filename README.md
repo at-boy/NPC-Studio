@@ -187,3 +187,9 @@ Admin Activity groups the full private exchange under each related event, includ
 Model logs and Activity show measurements only to authenticated administrators. Elapsed time uses a monotonic clock from request setup to stream close, including wait time. First model text is the first nonempty generated content fragment. Provider time is the sum of llama.cpp prompt and generation times or the total reported by Ollama. These durations use real time even when the world clock is paused.
 
 Byte counts distinguish the serialized request body, the UTF-8 response text stored in the exchange and the downloaded HTTP body including streaming frames. A stream stopped early counts only the bytes received. Headers are excluded. Prompt processing and cached tokens use provider counters. Unavailable measurements are omitted in the API. Historical summaries use saved provider counters and an estimated request size, without rewriting the original logs.
+
+## Joining a live experiment
+
+Trials default to read-only. Add STUDIO_TRIAL_PLAY=1 alongside STUDIO_TRIAL=1 to enable /play on that copy. The observer remains at /watch. Use only on a trusted LAN. Anyone can use a username and see its conversations. Admin credentials still protect model logs and administrator operations remain read-only during trials.
+
+The timeline marks the first username registration or return and the first player message separately. While players are present, there is a ten-second window between batches for starting conversations. The world clock waits for active player responses. Disconnected private groups release their characters after two real minutes offline, checked at batch boundaries. New player writes stop at the end of the observation.
