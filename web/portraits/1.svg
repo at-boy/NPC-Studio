@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" width="360" height="360" role="img">
+<title>Mira Vale</title>
+<defs>
+<linearGradient id="sky" x2="0.5" y2="1"><stop stop-color="#244455"/><stop offset="1" stop-color="#83a59a"/></linearGradient>
+<linearGradient id="skin" x2="0.87" y2="0.45"><stop stop-color="#ffdfa8"/><stop offset=".58" stop-color="#e8a673"/><stop offset="1" stop-color="#b86244"/></linearGradient>
+<linearGradient id="hair" x2="0.87" y2="0.45"><stop stop-color="#b64920"/><stop offset=".58" stop-color="#803221"/><stop offset="1" stop-color="#351c22"/></linearGradient>
+<linearGradient id="cloth" x2="0.87" y2="0.45"><stop stop-color="#50837c"/><stop offset=".58" stop-color="#29515b"/><stop offset="1" stop-color="#132738"/></linearGradient>
+<pattern id="cut" x="0" y="0" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M-1 1L1 -1M0 4L4 0M3 5L5 3" stroke="#301d24" stroke-width="1"/></pattern>
+</defs>
+<path fill="url(#sky)" d="M0 0H180V180H0Z"/>
+<g fill="none" stroke="#f8d08b" stroke-width=".8" opacity=".8">
+<circle cx="90" cy="85" r="78"/><circle cx="90" cy="85" r="73" stroke-width="6" stroke-dasharray=".8 4"/>
+<path d="M90 0V171M0 85H180M0 175L180-5M0-5L180 175"/>
+<path fill="#ffe5ae" d="M21 48l1 5 5 1-5 1-1 5-1-5-5-1 5-1ZM155 98l1 6 6 1-6 1-1 6-1-6-6-1 6-1Z"/>
+</g>
+<g stroke="#301d24" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="url(#skin)">
+<path fill="url(#hair)" d="M38 71C23 47 43 23 67 22C92-2 143 27 140 61C148 74 132 97 143 107Q132 105 129 97C127 121 150 112 151 139L114 156L51 149Q27 148 28 119L38 122C23 108 31 84 38 71Z"/>
+<path fill="#713227" d="M42 60Q15 60 15 34Q30 28 39 42Q28 21 55 11Q58 27 42 39Q65 26 70 43Z"/>
+<path d="M62 112L63 142L38 159L99 180L138 148L110 132L110 89Z"/>
+<path fill="#7a3025" stroke="none" d="M62 122L103 116L64 148Z"/>
+<path d="M40 77L44 46L95 27L122 72Q133 63 135 75Q134 95 118 95L110 109L87 127Q77 133 68 127L48 109L44 95Z"/>
+<path fill="#f3b179" stroke="none" d="M50 86L66 91L59 103L46 95Z"/>
+<path fill="url(#cut)" opacity=".55" stroke="none" d="M86 89L112 78L115 65L118 96L111 108L86 126L72 126L99 109L105 95Z"/>
+<path fill="#59211e" stroke="none" d="M46 69Q51 61 66 69L64 72Q51 67 46 69M77 69Q90 57 105 66L94 65L79 72Z"/>
+<path fill="#ffe7bc" stroke-width="1.5" d="M47 78Q54 71 64 79Q54 86 47 78M80 79Q89 70 101 76Q92 86 80 79"/>
+<path d="M45 75L48 77Q53 72 63 78M81 78Q91 71 100 76L104 73" fill="none"/>
+<g fill="#205058" stroke-width="1.2"><circle cx="57" cy="78" r="3.9"/><circle cx="91" cy="78" r="4.3"/></g>
+<path stroke="#fff1c9" stroke-width="2" d="M56 77h.2M90 77h.2"/>
+<path fill="#ad4e39" stroke-width="1.3" d="M70 77L63 95L69 98L75 96"/>
+<path stroke="none" fill="#962834" d="M61 108L69 104L73 106L81 104L86 105L75 113L68 113Z"/>
+<path fill="none" stroke-width="1.3" d="M62 108Q76 110 86 105M66 117L76 117M49 85L56 87M95 85L101 81"/>
+<path stroke="#ab4b34" stroke-width="1.7" d="M88 89h.1M94 87h.1M98 91h.1M91 93h.1M52 91h.1M58 90h.1M57 94h.1"/>
+<path fill="url(#hair)" d="M35 92C13 66 45 14 75 20C112-1 146 40 127 69L116 81C120 61 91 51 84 32C74 54 41 45 35 92Z"/>
+<path fill="none" stroke="#f89c55" stroke-width="1.7" d="M34 71Q40 49 68 42M34 62Q42 36 76 29M44 41L60 29M87 25Q92 41 114 54M96 25Q104 39 119 43M103 24L118 33M32 98Q31 114 44 117M128 118L141 130"/>
+<path fill="#efb855" stroke-width="1.6" d="M122 95L128 105L121 115L116 105Z"/>
+<path fill="url(#cloth)" d="M6 180Q8 158 38 151L53 125L86 155L121 112L135 136Q165 139 177 180"/>
+<path fill="#192b30" d="M49 138L86 155L121 132L100 180L65 180Z"/>
+<path fill="none" stroke="#f6c171" d="M27 164L44 157L54 133L81 156M97 151L120 122L129 142L157 152"/>
+<circle cx="86" cy="159" r="12" fill="#dda14f"/><path fill="#fff1cb" stroke-width="1.5" d="M91 150L89 161L81 168L83 157Z"/>
+</g>
+</svg>
