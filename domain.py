@@ -33,6 +33,13 @@ def find_user(d, name):
     return next((u for u in d["users"].values() if u["name"].casefold() == name), None)
 
 
+def available_npc(p):
+    return (
+        p.get("status", "released") == "released"
+        and p.get("condition", {}).get("state") != "sleeping"
+    )
+
+
 def occupied(d):
     return {
         i for s in d["sessions"].values() if s["status"] == "open" for i in s["active"]
@@ -74,6 +81,9 @@ def create_session(d, body, admin):
             else len(ids) + len(players) >= 2 or (public and not admin)
         ),
         "Select distinct characters",
+    )
+    require(
+        all(available_npc(d["npcs"][i]) for i in ids), "Character is unavailable", 409
     )
     require(not occupied(d).intersection(ids), "A character is already busy", 409)
     if not narrator:
@@ -133,7 +143,11 @@ def end(s):
 
 
 def inventory(d, values):
-    ids = {o["id"] for o in d["world"]["objects"]}
+    ids = {
+        o["id"]
+        for o in d["world"]["objects"]
+        if not o.get("unique") and o.get("portable", True)
+    }
     require(
         isinstance(values, dict)
         and all(
@@ -172,6 +186,13 @@ def trade(d, s, actor, b):
         give = inventory(d, b.get("give", {}))
         want = inventory(d, b.get("want", {}))
         require(give or want, "Add an item")
+        require(
+            not any(
+                o["id"] in (give | want) and not o.get("tradeable", True)
+                for o in d["world"]["objects"]
+            ),
+            "Item is not tradeable",
+        )
         owns(a, give)
         owns(other, want)
         if op == "counter":
@@ -189,6 +210,14 @@ def trade(d, s, actor, b):
     else:
         offer = old
         if op == "accept":
+            require(
+                not any(
+                    o["id"] in (old["give"] | old["want"])
+                    and not o.get("tradeable", True)
+                    for o in d["world"]["objects"]
+                ),
+                "Item is not tradeable",
+            )
             owns(other, old["give"])
             owns(a, old["want"])
             for p, src, dst in [

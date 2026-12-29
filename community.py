@@ -4,7 +4,7 @@ from time import time
 from datetime import datetime
 import roads
 import scenery
-from domain import person, require, occupied, create_session, end
+from domain import available_npc, person, require, occupied, create_session, end
 
 seen = {}
 
@@ -21,7 +21,9 @@ def initialize(d):
     for s in d["sessions"].values():
         s.setdefault("players", [s["user"]] if s["user"] else [])
         s.setdefault("public", False)
-        if s.get("room") or s.get("ambient") or s.get("reply_to"):
+        if s["status"] == "open" and (
+            s.get("room") or s.get("ambient") or s.get("reply_to")
+        ):
             end(s)
         if s["status"] == "open" and not s.get("narrator") and not together(d, s):
             end(s)
@@ -88,7 +90,9 @@ def record(d, s, start):
             witnesses.append(i)
     for m in s["messages"][start:]:
         m["heard"] = local + [
-            p["id"] for p in d["npcs"].values() if p["location"] == s["location"]
+            p["id"]
+            for p in d["npcs"].values()
+            if available_npc(p) and p["location"] == s["location"]
         ]
 
 
@@ -218,7 +222,11 @@ def choices(d, p, s, scene):
         )
     if s.get("ambient"):
         for q in d["npcs"].values():
-            if q["id"] not in occupied(d) and q["location"] == p["location"]:
+            if (
+                available_npc(q)
+                and q["id"] not in occupied(d)
+                and q["location"] == p["location"]
+            ):
                 add("Talk privately to " + q["name"], "private", q["id"])
     return options if len(options) > 1 else {}
 
@@ -232,7 +240,8 @@ def room_round(d, s, u):
         s["active"] = [
             p["id"]
             for p in d["npcs"].values()
-            if p["location"] == s["location"]
+            if available_npc(p)
+            and p["location"] == s["location"]
             and p["id"] not in busy
             and p["id"] not in s["departures"]
         ]

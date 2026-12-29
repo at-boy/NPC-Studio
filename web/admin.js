@@ -8,6 +8,8 @@ let data, worlds, wid="default", tab="Characters", timer, serial=0, selected="",
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
+ Homes:"M2 11l10-9 10 9M5 9v12h14V9M9 21v-8h6v8",
+ Items:"M3 9h18v12H3zM3 9V4h18v5M9 9v3h6V9",
  Activity:"M2 12h5l3-9 4 18 3-9h5",
  Sessions:"M3 4h18v13H9l-6 4zM7 9h10m-10 4h5",
  Users:"M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21a7 7 0 0 1 14 0M16 4q6 4 0 8m2 3q4 2 4 6",
@@ -128,7 +130,7 @@ function repeatRows(list,renderRow,initial=[]){
     return row;
   }
   for(const entry of initial)append(entry);
-  list.nextElementSibling.onclick=()=>append({}).querySelector("input,select").focus();
+  list.nextElementSibling.onclick=()=>append({}).querySelector("input,select,textarea").focus();
 }
 function rowsValue(list,body){
   return Array.from(list.children,row=>{
@@ -259,7 +261,7 @@ function renderLore(){
         `<small>${esc([r.vehicle,r.size,r.distance].filter(Boolean).join(" · "))}</small>`;
       return `<article class="row lore"><div><h3>${esc(kind==="locations"?placeName(draft.locations,r.id):r.name)}</h3>${schedule}
         <p class="hint">${esc(r.description)}</p>${kind==="locations"?`<small>${esc(r.environment)}</small>`:""}</div>
-        <div class="inline">${button("Edit",kind,r.id)}${button("Remove","remove-"+kind,r.id,"danger")}</div></article>`;
+        <div class="inline">${button("Edit",kind,r.id)}${r.home_owner?"Private home":button("Remove","remove-"+kind,r.id,"danger")}</div></article>`;
     }).join("")||`<small>No ${kind} yet.</small>`;
   }
 }
@@ -277,6 +279,7 @@ function editLore(kind,id){
       <div class="grid">${field("size","Size",r.size)}${field("distance","Distance to parent",r.distance)}</div>`+
       field("environment","Environment",r.environment,"area")),
     kind,id,"Apply to draft");
+  if(r.home_owner)for(const key of ["parent","vehicle"])$("dialog [name="+key+"]").disabled=true;
 }
 function removeLore(kind,id){
   if(kind==="locations"&&draft.events.some(e=>e.location===id)){
@@ -325,6 +328,7 @@ function render(){
   const titles={
     Characters:button("+ New character","npc","","primary"),
     Sessions:button("+ NPC conversation","start","","primary"),
+    Items:button("+ Place item","placeItem","","primary"),
     Objects:button("+ New object","object","","primary"),
     World:button("+ New world","create","","primary")
   };
@@ -332,11 +336,21 @@ function render(){
   const body=$("#body");
   if(tab==="Characters"){
     body.innerHTML=`<div class="cards">${data.npcs.map(n=>`<article class="card stack">
-      <div class="row"><img alt="" src="${esc(n.portrait||"/static/portraits/1.svg")}"><span class="tag ${n.busy?"busy":""}">${n.busy?"Busy":"Available"}</span></div>
+      <div class="row"><img alt="" src="${esc(n.portrait||"/static/portraits/1.svg")}"><span class="tag ${n.busy?"busy":""}">${n.status==="draft"?"Draft":n.busy?"Busy":"Released"}</span></div>
       <div><h2>${esc(n.name)}</h2><p class="hint">${esc(n.description)}</p></div>
       <small>${esc(where(n.location))} · ${n.schedule?.length||0} appointments</small>
       <small>${n.memories.length} memories · ${Object.keys(n.relationships).length} relationships</small>
-      <div class="inline">${button("Edit character","npc",n.id)}${button("Move","move",n.id)}</div></article>`).join("")||empty("Create a character to begin your world.")}</div>`;
+      <div class="inline">${button("Edit character","npc",n.id)}${homeButton(n)}${n.status==="draft"?"":button("Move","move",n.id)+button("Condition","condition",n.id)}</div>
+      <small>${n.status==="draft"?"Approve a home to release this character.":esc(conditionLine(n))}</small></article>`).join("")||empty("Create a character to begin your world.")}</div>`;
+  }else if(tab==="Homes"){
+    body.innerHTML=data.npcs.slice().sort((a,b)=>Number(!!b.proposal)-Number(!!a.proposal)).map(n=>`
+      <article class="card row"><div><h3>${esc(n.name)}</h3><small>${esc(n.home?where(n.home):n.proposal?"Awaiting approval · "+n.proposal.name:n.status==="draft"?"Draft · Needs a home":"Released · No home")}</small></div>${homeButton(n)}</article>`).join("")||empty("Create a character first.");
+  }else if(tab==="Items"){
+    body.innerHTML=itemList().map(i=>itemCard(i)).join("")||empty("Place an individual object in a location, inventory or container.");
+    for(const n of data.npcs.filter(x=>x.item_proposal)){
+      const o=n.item_proposal;
+      body.insertAdjacentHTML("afterbegin",`<article class="card row"><div><small>Suggested by ${esc(n.name)}</small><h3>${esc(o.name)}</h3></div>${button("Review suggestion","suggestion",n.id)}</article>`);
+    }
   }else if(tab==="Activity"){
     activity(body);
   }else if(tab==="Sessions"){
@@ -349,7 +363,7 @@ function render(){
   }else if(tab==="Users"||tab==="Objects"){
     const users=tab==="Users";
     body.innerHTML=(users?data.users:data.objects).map(o=>`<article class="card row">
-      <div><h3>${esc(o.name)}</h3><small>${esc(users?where(o.location)+" · "+quantities(o.inventory):o.description)}</small></div>
+      <div><h3>${esc(o.name)}</h3><small>${esc(users?where(o.location)+" · "+quantities(o.inventory):o.description)}</small>${users?"":`<p class="hint">${esc(Object.keys(flags).filter(k=>o[k]??["portable","tradeable"].includes(k)).map(k=>flags[k]).join(" · "))} · Comfort ${esc(o.comfort||0)}</p>`}</div>
       <div class="inline">${users?button("Move","move",o.id):""}${button(users?"Edit inventory":"Edit object",users?"inventory":"object",o.id)}</div></article>`).join("")||empty(users?"Users appear after entering chat.":"Create an object before assigning it to an inventory.");
   }else if(tab==="World"){
     worldEditor(body,data.world);
@@ -396,14 +410,129 @@ function popup(title,body,kind,id="",label="Save"){
   modal.showModal();
   modal.scrollTop=0;
 }
-function inventory(inv={}){
-  return data.objects.map(o=>field("item-"+o.id,esc(o.name),inv[o.id]||0,"number","min=0 step=1 required")).join("")||empty("Define object types in Objects to add items.");
+const npcById=id=>data.npcs.find(n=>n.id===id);
+const flags={portable:"Portable",tradeable:"Tradeable",container:"Container",writable:"Writable",consumable:"Consumable",unique:"Unique"};
+const comfort=o=>field("comfort","Comfort · 0 to 100",o.comfort??0,"number","required min=0 max=100");
+function attributes(o,keys=Object.keys(flags)){
+  return comfort(o)+'<div class="inline">'+keys.map(k=>check(k,flags[k],o[k]??["portable","tradeable"].includes(k))).join("")+'</div>';
+}
+const itemList=()=>data.items||[];
+const itemType=i=>data.objects.find(o=>o.id===i.type)||{};
+const itemLabel=i=>[itemType(i).name,i.title,"#"+i.id.slice(-6)].filter(Boolean).join(" · ");
+function holderName(holder){
+  const [kind,key]=holder.split(":");
+  if(kind==="place")return where(key);
+  if(kind==="person")return passport(key);
+  const target=itemList().find(i=>i.id===key);
+  return target?itemLabel(target):key;
+}
+function itemCard(i,nested=false){
+  const o=itemType(i);
+  const contents=itemList().filter(c=>c.holder==="item:"+i.id);
+  return `<article class="card stack"><div><h3>${esc(itemLabel(i))}</h3>
+    <small>${esc(holderName(i.holder))} · ${esc(i.owner?"Owned by "+passport(i.owner):"Unowned")} · ${esc(i.visibility)}${o.container?(i.open?" · Open":" · Closed"):""}</small></div>
+    ${i.entries?.length?details("Read entries · "+i.entries.length,i.entries.map(e=>`<div><small>${esc(e.name)} · ${esc(when(e.time))}</small><p>${esc(e.text)}</p></div>`).join("")):""}
+    ${o.container?details("Contents · "+contents.length,contents.map(c=>nested?itemCard(c,true):esc(itemLabel(c))).join("<br>")||"Empty"):""}</article>`;
+}
+const possessions=holder=>itemList().filter(i=>i.holder===holder).map(i=>itemCard(i,true)).join("")||empty("No individual items.");
+function itemEditor(){
+  if(!data.objects.length)throw Error("Define an object type under Objects first.");
+  const people=[...data.npcs,...data.users];
+  popup("Place an item",`
+    <label>Object type<select name="type">${data.objects.map(o=>option(o.id,o.name)).join("")}</select></label>
+    ${field("title","Individual title · optional","","text","maxlength=200")}
+    <label>Place in<select name="holder">
+      <optgroup label="Locations">${option("place:",data.world.name)}${ordered(data.world.locations).map(l=>option("place:"+l.id,where(l.id))).join("")}</optgroup>
+      <optgroup label="Inventories">${people.map(p=>option("person:"+p.id,p.name)).join("")}</optgroup>
+      <optgroup label="Containers">${itemList().filter(i=>itemType(i).container).map(i=>option("item:"+i.id,itemLabel(i)+" · "+holderName(i.holder))).join("")}</optgroup>
+    </select></label>
+    <label>Owner<select name="owner">${option("","Unowned")}${people.map(p=>option(p.id,p.name)).join("")}</select></label>
+    <label>Visibility<select name="visibility">${option("visible","Visible")}${option("hidden","Hidden")}${option("private","Private to owner")}</select></label>
+    ${field("text","Initial writing","","area","maxlength=16000")}`,"items","","Place item");
+  const {type,holder,owner,text}=modal.querySelector("form").elements;
+  function update(){
+    const o=data.objects.find(o=>o.id===type.value);
+    for(const g of holder.querySelectorAll("optgroup:not(:first-child)"))g.disabled=o.portable===false;
+    if(o.portable===false&&!holder.value.startsWith("place:"))holder.value="place:";
+    const [scope,key]=holder.value.split(":");
+    const inherited=scope==="person"?key:scope==="item"?itemList().find(i=>i.id===key)?.owner:"";
+    if(inherited||owner.disabled)owner.value=inherited||"";
+    owner.disabled=!!inherited;
+    text.disabled=!o.writable;
+    text.parentElement.hidden=text.disabled;
+  }
+  type.onchange=holder.onchange=update;
+  update();
+}
+function conditionLine(n){
+  const c=n.condition||{};
+  return [c.state||"awake",Math.round(c.fatigue||0)+"% fatigue",c.wake_at?"until "+stamp(c.wake_at):""].filter(Boolean).join(" · ");
+}
+function showCondition(n){
+  const history=(n.sleep_history||[]).slice().reverse().map(h=>`<div><strong>${esc(h.state)}${h.forced?" · Exhaustion":""}${h.interrupted?" · Interrupted":""}</strong>
+    <p>${esc(where(h.location))} · Comfort ${esc(h.comfort)}</p><small>${esc(stamp(h.start))} → ${esc(stamp(h.end||h.wake_at))}${h.end?"":" (expected)"}</small></div>`).join("");
+  popup(n.name+" · Condition",`<div class="stack"><p>${esc(conditionLine(n))}</p>
+    <div class="inline">${(n.condition?.state||"awake")==="awake"?button("Rest","rest",n.id)+button("Sleep","sleep",n.id):n.condition.state==="resting"?button("Finish resting","rise",n.id):""}
+    ${n.condition?.state==="sleeping"?button("Reflect on memories","reflect",n.id):""}</div>
+    <h3>Sleep history</h3>${history||empty("No recorded sleep yet.")}</div>`);
+}
+const siteOptions=()=>data.world.locations.filter(l=>!ancestry(data.world.locations,l.id).some(a=>a.vehicle||a.home_owner));
+const homeButton=n=>button(n.home?"View home":n.proposal?"Review proposal":"Design home","home",n.id,n.proposal?"primary":"");
+function homeEditor(n,p=n.proposal){
+  if(n.home)return popup(where(n.home),`<div class="stack"><p>${esc(data.world.locations.find(l=>l.id===n.home)?.description)}</p>${possessions("place:"+n.home)}</div>`);
+  const site=locationSelect(siteOptions(),p?.parent??(siteOptions().some(l=>l.id===n.location)?n.location:""),data.world.name,"parent","Home location");
+  if(!p)return popup(n.name+" · Design home",site+"<p>The model will suggest a home and furnishings. You can edit the proposal before approval.</p>","propose",n.id,"Generate proposal");
+  popup(n.name+" · Review home",`
+    <small>Changes are applied on approval. Closing this editor discards unsaved edits.</small>
+    <div class="inline">${button("Regenerate all","regenerate",n.id)}${button("Reject","reject",n.id,"danger")}</div>
+    ${site}${nameField(p.name)}${field("description","Description",p.description,"area")}${field("environment","Environment",p.environment,"area")}
+    ${button("Regenerate description","description",n.id)}
+    <div class="row"><h3>Furnishings</h3>${button("Regenerate furnishings","items",n.id)}</div>
+    <small>Include 1–20 rows and up to 100 items. Approval creates any new types and places all items in the home.</small>
+    <div class="stack" id="furniture"></div><button type="button">+ Add furnishing</button>`,"approve",n.id,n.status==="draft"?"Approve home and release character":"Approve home");
+  repeatRows($("#furniture"),o=>`
+    <label>Object type<select name="type">${option("","Create new type",o.type)}${data.objects.map(x=>option(x.id,x.name,o.type)).join("")}</select></label>
+    <div class="stack newType">${nameField(o.name)}${field("description","Description",o.description,"area")}${attributes(o,["portable","container","writable"])}</div>
+    ${field("quantity","Quantity",o.quantity??1,"number","min=1 max=100 required")}`,p.items);
+  function toggleType(s){
+    const fields=s.closest(".subrow").querySelector(".newType");
+    fields.hidden=!!s.value;
+    for(const input of fields.querySelectorAll("input,textarea"))input.disabled=fields.hidden;
+  }
+  for(const s of $("#furniture").querySelectorAll("select"))toggleType(s);
+  $("#furniture").onchange=e=>{if(e.target.name==="type")toggleType(e.target)};
+}
+function proposalValue(){
+  const form=modal.querySelector("form");
+  const p={items:rowsValue($("#furniture"),{})};
+  for(const k of ["parent","name","description","environment"])p[k]=form.querySelector('[name="'+k+'"]').value.trim();
+  return p;
+}
+async function generateHome(id,parent,part=""){
+  const before=part?proposalValue():null;
+  await checkProposal(id);
+  toast("Designing a home…");
+  modal.querySelector("form").inert=true;
+  try{await request(base()+"propose",{id,parent,...(part?{part}:{})})}
+  finally{if(modal.querySelector("form"))modal.querySelector("form").inert=false}
+  await load();
+  const n=npcById(id);
+  if(!n.proposal)throw Error("Proposal unavailable. Refresh to see the latest home.");
+  const p={...n.proposal};
+  if(part==="description")p.items=before.items;
+  if(part==="items")Object.assign(p,{name:before.name,description:before.description,environment:before.environment});
+  homeEditor(n,p);
+}
+function inventory(inv={},id){
+  return (data.objects.filter(o=>inv[o.id]||(!o.unique&&o.portable!==false)).map(o=>field("item-"+o.id,esc(o.name),inv[o.id]||0,"number","min=0 step=1 required")).join("")||empty("Define stackable object types in Objects."))+
+    (id?details("Individual items",possessions("person:"+id)):"");
 }
 function npcEditor(n={}){
   const people=[...data.npcs.filter(p=>p.id!==n.id),...data.users];
   const relations=people.map(o=>field("rel-"+o.id,esc(o.name)+(data.users.includes(o)?" · User":" · NPC"),n.relationships?.[o.id])).join("");
-  const memories=(n.memories||[]).map((m,i)=>`<div>${field("memo-"+i,esc(when(m.time))+" · "+esc(m.participants.map(passport).join(", ")),m.text,"area")}<small>Session ${esc(m.session)}</small></div>`).join("");
+  const memories=(n.memories||[]).map((m,i)=>`<div>${field("memo-"+i,esc(when(m.time))+" · "+esc((m.participants||[]).map(passport).join(", ")),m.text,"area")}<small>Session ${esc(m.session)}</small></div>`).join("");
   popup(n.id?"Edit character":"New character",`
+    ${!n.id?"<small>New characters begin as drafts. Approve a home under Homes to release the character for chat.</small>":""}
     ${nameField(n.name)}
     ${field("description","Public description",n.description,"area")}
     <label>Portrait<select id="portrait">
@@ -426,11 +555,18 @@ function npcEditor(n={}){
     ${field("rules","Character rules",n.rules,"area")}
     <label class="inline"><input name="private" type="checkbox" ${n.private?"checked":""}>Restrict memory recall to the same participants</label>
     ${field("foundational","Foundational memories",n.foundational,"area")}
+    ${details("Permanent memories · "+(n.permanent?.length||0),'<small>Only administrators can change these memories.</small><div class="stack" id="permanent"></div><button type="button">+ Add memory</button>')}
+    ${details("Important memories","<small>Up to five notes per person.</small>"+(people.length?'<div class="stack" id="important"></div><button type="button">+ Add note</button>':"Add another person first."))}
+    ${details("Memory archive · "+(n.archive?.length||0),(n.archive||[]).map(m=>`<div><small>${esc(when(m.time))} · ${esc(m.kind||"Memory")}</small><p>${esc(m.text)}</p></div>`).join("")||"No archived memories.")}
+    ${details("Sleep during travel",check("wakeable","Can be woken aboard a vehicle",n.wakeable)+locationSelect(data.world.locations.filter(l=>ancestry(data.world.locations,l.id).some(a=>a.vehicle)),n.berth,"Current position","berth","Preferred berth"))}
     ${details("Acquired memories · "+(n.memories?.length||0),memories?`<small>Clear the text to remove a memory when saving.</small>${memories}`:empty("No acquired memories yet."))}
     ${details("Relationships",relations||empty("Add another character or user to create relationships."))}
-    ${details("Inventory",inventory(n.inventory))}
+    ${details("Inventory",inventory(n.inventory,n.id))}
     ${details("Model override",provider(n.provider,true)+field("model","Model name · leave blank for default",n.model))}
   `,"npcs",n.id,"Save character");
+  repeatRows($("#permanent"),m=>field("permanentText","Memory",m.note,"area","maxlength=4000"),(n.permanent||[]).map(note=>({note})));
+  if($("#important"))repeatRows($("#important"),m=>`<input type="hidden" name="sourceNote" value="${m.index??""}"><label>Person<select ${m.index!=null?"disabled":""} name="person">${people.map(p=>option(p.id,p.name,m.person)).join("")}</select></label>`+field("note","Note",m.note,"area","maxlength=2000"),
+    Object.entries(n.important||{}).flatMap(([person,notes])=>notes.map((note,index)=>({person,note,index}))));
   repeatRows($("#schedule"),scheduleLine,n.schedule);
   $("#portrait").onchange=()=>{
     $("#file").value="";
@@ -453,6 +589,23 @@ function npcEditor(n={}){
 }
 async function command(cmd,id){
   switch(cmd){
+    case "placeItem":return itemEditor();
+    case "home":return homeEditor(npcById(id));
+    case "regenerate":case "description":case "items":
+      if(confirm("Replace "+(cmd==="regenerate"?"the entire proposal":"the current "+cmd)+" with a new model suggestion?"))
+        await generateHome(id,$("dialog [name=parent]").value,cmd==="regenerate"?"":cmd);
+      return;
+    case "reject":
+      if(!confirm("Discard the proposed home and all its furnishings?"))return;
+      await checkProposal(id);
+      await request(base()+"reject",{id});
+      modal.close();
+      return load();
+    case "condition":return showCondition(npcById(id));
+    case "rest":case "sleep":case "rise":case "reflect":
+      await request(base()+(cmd==="reflect"?"reflect":"condition"),{id,mode:cmd});
+      await load();
+      return showCondition(npcById(id));
     case "move":return placement(id);
     case "depart":
       if(!confirm("Start this journey now with everyone aboard?"))return;
@@ -469,16 +622,24 @@ async function command(cmd,id){
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
     case "npc":return npcEditor(data.npcs.find(n=>n.id===id));
+    case "suggestion":{
+      const o=npcById(id).item_proposal;
+      return popup("Suggested object",nameField(o.name)+field("description","Public description",o.description,"area")+attributes({})+"<small>Approval adds a type to Objects. Place individual copies under Items.</small>"+button("Reject suggestion","discard",id),"approve-item",id,"Approve type");
+    }
+    case "discard":{
+      await request(base()+"reject-item",{id,proposal_id:npcById(id).item_proposal.id});
+      modal.close();return load();
+    }
     case "object":{
       const o=data.objects.find(o=>o.id===id)||{};
-      return popup(id?"Edit object":"New object",nameField(o.name)+field("description","Description · optional",o.description,"area"),"objects",id);
+      return popup(id?"Edit object":"New object",nameField(o.name)+field("description","Description · optional",o.description,"area")+attributes(o),"objects",id);
     }
     case "inventory":{
       const u=data.users.find(u=>u.id===id);
-      return popup(u.name+" · Inventory",inventory(u.inventory),"inventory",id);
+      return popup(u.name+" · Inventory",inventory(u.inventory,u.id),"inventory",id);
     }
     case "start":{
-      const free=data.npcs.filter(n=>!n.busy);
+      const free=data.npcs.filter(n=>!n.busy&&n.status!=="draft"&&n.condition?.state!=="sleeping");
       const initial=free.find(n=>free.some(m=>m!==n&&m.location===n.location))?.location||"";
       popup("NPC conversation",`
         ${locationSelect(data.world.locations,initial,data.world.name)}
@@ -488,7 +649,7 @@ async function command(cmd,id){
         ${field("topic","Conversation topic","","area")}${field("max_rounds","Round limit",10,"number","required min=1 max=1000")}`,"sessions","","Create session");
       const picker=$("dialog [name=location]");
       picker.onchange=()=>{
-        const local=data.npcs.filter(n=>(n.location||"")===picker.value);
+        const local=data.npcs.filter(n=>n.status!=="draft"&&n.condition?.state!=="sleeping"&&(n.location||"")===picker.value);
         $("#attendees").innerHTML=local.map(n=>`<label class="inline"><input type="checkbox" name="npcs" value="${esc(n.id)}" ${n.busy?"disabled":""}>${esc(n.name)}${n.busy?" · Busy":""}</label>`).join("")||empty("No characters at this location.");
       };
       return picker.onchange();
@@ -504,6 +665,10 @@ async function command(cmd,id){
       await request(base()+"sessions/"+encodeURIComponent(id)+"/"+cmd,{});
       return load();
   }
+}
+async function checkProposal(id){
+  const fresh=(await request(base()+"state")).npcs.find(n=>n.id===id);
+  if(JSON.stringify(fresh?.proposal)!==JSON.stringify(npcById(id).proposal))throw Error("Proposal changed. Close the editor and refresh.");
 }
 async function save(form){
   const fd=new FormData(form);
@@ -523,6 +688,17 @@ async function save(form){
     if(Object.keys(body).some(k=>JSON.stringify(fresh.world[k])!==JSON.stringify(data.world[k]))){
       throw Error("The world changed while you were editing. Copy your changes and refresh.");
     }
+  }
+  if(kind==="propose")return generateHome(body.id,body.parent);
+  if(kind==="approve"){
+    await checkProposal(form.dataset.id);
+    body={id:form.dataset.id,proposal:proposalValue()};
+  }
+  if(kind==="items")body.owner=form.elements.owner.value;
+  if(kind==="approve-item")body.proposal_id=npcById(body.id).item_proposal.id;
+  if(kind==="objects"||kind==="approve-item"){
+    for(const k of Object.keys(flags))body[k]=fd.has(k);
+    body.comfort=Number(body.comfort);
   }
   let url=base()+kind;
   if(kind==="password"){
@@ -546,6 +722,12 @@ async function save(form){
     }
   }
   if(kind==="npcs"){
+    body.wakeable=fd.has("wakeable");
+    body.permanent=rowsValue($("#permanent"),body).map(m=>m.permanentText).filter(Boolean);
+    body.important={};body.note_sources={};
+    if($("#important"))for(const {person,note,sourceNote} of rowsValue($("#important"),body)){
+      if(note){(body.important[person]??=[]).push(note);(body.note_sources[person]??=[]).push(sourceNote===""?null:Number(sourceNote));}
+    }
     body.schedule=rowsValue($("#schedule"),body).map(({appointment,...row})=>({...row,location:appointment}));
     const old=data.npcs.find(n=>n.id===body.id);
     if(old?.revision)body.revision=old.revision;
@@ -563,13 +745,15 @@ async function save(form){
     }).filter(m=>m.text);
   }
   // Don't replace a character's newly acquired memories with an older form.
-  if(body.id&&kind!=="move"){
+  if(body.id&&["inventory","npcs","objects"].includes(kind)){
     const collection=kind==="inventory"?"users":kind;
     const record=snapshot=>snapshot[collection].find(r=>r.id===body.id);
     const fresh=await request(base()+"state");
-    if(JSON.stringify(record(fresh))!==JSON.stringify(record(data))){
+    const fields=kind==="inventory"?["inventory"]:Object.keys(body).filter(k=>k!=="revision");
+    if(fields.some(k=>JSON.stringify(record(fresh)?.[k])!==JSON.stringify(record(data)?.[k]))){
       throw Error("This record changed while you were editing. Copy your changes, close the editor and refresh.");
     }
+    if(kind==="npcs"&&record(fresh)?.revision)body.revision=record(fresh).revision;
   }
   const result=await request(url,body);
   if(kind==="world")dirty=false;
@@ -581,6 +765,7 @@ async function save(form){
     return toast("Password updated. Sign in again.");
   }
   await load();
+  if(kind==="npcs"&&!body.id&&npcById(result.id)?.status==="draft")return homeEditor(npcById(result.id));
   toast("Saved");
 }
 document.addEventListener("submit",e=>{

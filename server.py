@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from time import time
 
-import engine
+import engine, estate, goods, life, sleep
+from domain import available_npc
 import community as town
 import roads
 from fastapi import HTTPException
@@ -47,13 +48,20 @@ DEFAULT = dict(
 tasks, streams, automatic, tokens, failures = {}, {}, set(), {}, {}
 cache = {}
 due = {}
+reviews = {}
+background = set()
 
 
 def save(d, extra=None):
     key = d["world"]["id"]
     files = documents(d)
     old = cache.get(key, {})
-    db.commit({**{k: v for k, v in files.items() if old.get(k) != v}, **(extra or {})})
+    db.commit(
+        {
+            **{k: v for k, v in files.items() if k not in old or old[k] != v},
+            **(extra or {}),
+        }
+    )
     cache[key] = deepcopy(files)
     worlds[key] = d
 
@@ -120,23 +128,144 @@ def release(d, key):
             continue
         if key in s["active"] or (key in s["players"] and not s.get("public")):
             job = tasks.get(s["id"])
-            if job:
+            if job and job is not asyncio.current_task():
                 job.cancel()
             end(s)
 
 
 def relocate(d, p, location, admin=False):
     old = p.get("location", "")
+    require(
+        isinstance(location, str) and estate.allowed(d, p, location),
+        "A home requires an invitation",
+        409,
+    )
+    require(
+        p.get("condition", {}).get("state") != "sleeping",
+        "Cannot move a sleeping resident",
+        409,
+    )
     roads.move(d["world"], p, location, admin)
     if old != p["location"]:
         p["revision"] = uid()
         release(d, p["id"])
 
 
+def reconcile(d):
+    for key in estate.reconcile(d):
+        release(d, key)
+
+
+def resident(d, b):
+    key = text(b.get("id"), 100, True)
+    require(key in d["npcs"], "Unknown character")
+    return d["npcs"][key]
+
+
+async def review(d, p, section, b):
+    w = d["world"]
+    wid = w["id"]
+    key = p["id"]
+    require(key not in reviews, "Already generating", 409)
+    require(key not in occupied(d), "Finish the conversation first", 409)
+    if section == "reflect":
+        require(
+            not available_npc(p) and p["status"] == "released", "Requires sleep", 409
+        )
+        p["reflect_due"] = False
+    else:
+        require(p["status"] == "draft" or available_npc(p), "Resident is sleeping", 409)
+    reviews[key] = asyncio.current_task()
+    log = dict(
+        id=uid(), npc=key, session="", time=now(), purpose=section, status="cancelled"
+    )
+    try:
+        snapshot = deepcopy(p)
+        version = p.get("revision")
+        context = dict(
+            world=deepcopy(w),
+            npcs={k: dict(id=k, name=q["name"]) for k, q in d["npcs"].items()},
+            users={k: dict(id=k, name=q["name"]) for k, q in d["users"].items()},
+        )
+        context["npcs"][key] = snapshot
+        if section == "reflect":
+            result = await sleep.reflect(context, snapshot, providers, log)
+        else:
+            result = await estate.propose(
+                context, snapshot, b.get("parent", ""), providers, log
+            )
+        require(
+            d["npcs"][key] is p
+            and p.get("revision") == version
+            and key not in occupied(d),
+            "Character changed during generation",
+            409,
+        )
+        if section == "reflect":
+            require(not available_npc(p), "Character woke during review", 409)
+            for field in (
+                "memories",
+                "important",
+                "important_groups",
+                "relationships",
+                "relationship_groups",
+                "archive",
+                "reflection_cursor",
+            ):
+                if field in snapshot:
+                    p[field] = snapshot[field]
+        else:
+            part = b.get("part")
+            if part:
+                require(
+                    part in ("items", "description") and p.get("proposal"),
+                    "Generate a full proposal first",
+                )
+                old = p["proposal"]
+                if part == "items":
+                    result = dict(old, items=result["items"])
+                else:
+                    result["items"] = old["items"]
+            p["proposal"] = result
+        p["revision"] = uid()
+        log.update(status="complete", decision=result)
+        return result
+    except Exception as error:
+        log.update(status="failed", error=str(error))
+        if isinstance(error, HTTPException):
+            raise
+        raise HTTPException(
+            502, "Generation failed. See administrator logs."
+        ) from error
+    finally:
+        reviews.pop(key, None)
+        d["logs"][log["id"]] = {
+            k: log[k] for k in ("id", "npc", "time", "session", "status", "purpose")
+        }
+        save(d, {f"worlds/{wid}/model-logs/{log['id']}.json": log})
+
+
+async def reflect_once(d, p):
+    try:
+        await review(d, p, "reflect", {})
+    except HTTPException:
+        logging.warning("Sleep reflection skipped or failed for %s", p["id"])
+
+
 def advance_clock(d):
     w = d["world"]
     changed = roads.tick(w)
     for p in d["npcs"].values():
+        if p.get("status") == "draft":
+            continue
+        before = p["location"], available_npc(p)
+        if sleep.advance(w, p):
+            changed = True
+            if before != (p["location"], available_npc(p)):
+                p["revision"] = uid()
+                release(d, p["id"])
+        if not available_npc(p):
+            continue
         appt = roads.appointment(w, p)
         if appt and appt["mandatory"] and p["location"] != appt["location"]:
             try:
@@ -146,13 +275,18 @@ def advance_clock(d):
                 if error.status_code != 409:
                     raise
     if changed:
+        reconcile(d)
         save(d)
 
 
 def think(d):
     w = d["world"]
     busy = occupied(d)
-    free = [p for p in d["npcs"].values() if p["id"] not in busy]
+    free = [
+        p
+        for p in d["npcs"].values()
+        if available_npc(p) and p["id"] not in busy and p["id"] not in reviews
+    ]
     require(free, "No free NPCs", 409)
     p = min(free, key=lambda n: n.get("last_free_turn", ""))
     key = p["id"]
@@ -195,13 +329,32 @@ async def cleanup():
             try:
                 advance_clock(d)
                 w = d["world"]
+                if not reviews:
+                    sleeper = next(
+                        (
+                            p
+                            for p in d["npcs"].values()
+                            if p.get("reflect_due")
+                            and p["condition"]["state"] == "sleeping"
+                        ),
+                        None,
+                    )
+                    if sleeper:
+                        worker = asyncio.create_task(reflect_once(d, sleeper))
+                        background.add(worker)
+                        worker.add_done_callback(background.discard)
                 if time() >= due[wid]:
                     due[wid] = time() + w["interval"]
                     if (
                         w["autonomous"]
                         and not town.online(d)
                         and not (tasks.keys() & d["sessions"].keys())
-                        and occupied(d) != set(d["npcs"])
+                        and any(
+                            available_npc(p)
+                            and k not in occupied(d)
+                            and k not in reviews
+                            for k, p in d["npcs"].items()
+                        )
                     ):
                         think(d)
             except Exception:
@@ -234,6 +387,8 @@ async def lifespan(app):
         save(founding())
     for d in worlds.values():
         town.initialize(d)
+        life.initialize(d)
+        reconcile(d)
         due[d["world"]["id"]] = time() + d["world"]["interval"]
         advance_clock(d)
         save(d)
@@ -241,7 +396,7 @@ async def lifespan(app):
     expire()
     worker = asyncio.create_task(cleanup())
     yield
-    jobs = [worker, *tasks.values()]
+    jobs = [worker, *tasks.values(), *background]
     for job in jobs:
         job.cancel()
     await asyncio.gather(*jobs, return_exceptions=True)
@@ -329,6 +484,7 @@ async def create(b: dict, req: Request):
     name = text(b.get("name"), 100, True)
     d = new_world(key, name)
     town.initialize(d)
+    life.initialize(d)
     due[key] = time() + d["world"]["interval"]
     save(d)
     return dict(id=key, name=name)
@@ -343,7 +499,9 @@ async def state(wid: str, username: str = ""):
     busy = occupied(d)
     w = d["world"]
     return dict(
-        world=town.world_view(w, u),
+        world=life.public_world(d, u, town.world_view(w, u)),
+        items=goods.visible(d, u) if u else [],
+        actions=goods.options(d, u) if u else {},
         players=[
             dict(id=q["id"], name=q["name"], location=q["location"])
             for q in town.online(d)
@@ -357,10 +515,17 @@ async def state(wid: str, username: str = ""):
                     k: p[k]
                     for k in ("id", "name", "description", "inventory", "portrait")
                 },
-                busy=p["id"] in busy,
+                busy=p["id"] in busy or not available_npc(p),
+                sleeping=not available_npc(p),
+                resting=p["condition"]["state"] == "resting",
+                can_wake=bool(u and life.can_wake(w, p)),
             )
             for p in d["npcs"].values()
-            if not u or p["location"] == u["location"]
+            if p["status"] == "released"
+            and (
+                (not u and not estate.owner(w, p["location"]))
+                or (u and p["location"] == u["location"])
+            )
         ],
         sessions=[
             town.display(d, s, u, view)
@@ -381,6 +546,7 @@ async def manage(wid: str, req: Request):
             "local_time"
         ],
         objects=d["world"]["objects"],
+        items=list(d["items"].values()),
         providers=providers,
         users=list(d["users"].values()),
         npcs=[dict(p, busy=p["id"] in busy) for p in d["npcs"].values()],
@@ -428,6 +594,7 @@ def edit_npc(d, b):
         )
     else:
         p = character("", "/static/portraits/1.svg")
+        p["status"] = "draft"
     p["name"] = text(b.get("name"), 100, True)
     for k in (
         "description",
@@ -496,7 +663,11 @@ def edit_npc(d, b):
         )
     p.update(memories=updated, revision=uid())
     p["schedule"] = roads.schedule(d["world"], b.get("schedule", p.get("schedule", [])))
-    p.setdefault("location", "")
+    life.admin_fields(d, p, b)
+    require(
+        all(estate.allowed(d, p, row["location"]) for row in p["schedule"]),
+        "Cannot schedule entry into another home",
+    )
     if p["location"] != b.get("location", p["location"]):
         relocate(d, p, b["location"], True)
     d["npcs"][p["id"]] = p
@@ -510,7 +681,45 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     d = get(wid)
     w = d["world"]
     result = {}
-    if section == "move":
+    if section in ("propose", "reflect"):
+        return await review(d, resident(d, b), section, b)
+    if section in ("approve", "reject", "condition"):
+        p = resident(d, b)
+        require(
+            p["id"] not in reviews and p["id"] not in occupied(d),
+            "Character is busy",
+            409,
+        )
+        if section == "condition":
+            require(p["status"] == "released", "Release this resident first")
+            require(b.get("mode") in ("rest", "sleep", "rise"), "Invalid rest action")
+            life.apply(d, p, {}, b["mode"], "", {})
+            result = p["condition"]
+        elif section == "reject":
+            p["proposal"] = None
+        else:
+            require(
+                p["status"] == "draft" or available_npc(p), "Character is sleeping", 409
+            )
+            home = estate.approve(d, p, b.get("proposal"))
+            p.update(status="released")
+            life.init_npc(w, p)
+            result = dict(home=home)
+        p["revision"] = uid()
+    elif section in ("approve-item", "reject-item"):
+        p = resident(d, b)
+        pending = p.get("item_proposal")
+        require(
+            pending and pending["id"] == b.get("proposal_id"), "Suggestion changed", 409
+        )
+        if section == "approve-item":
+            result = goods.definition({**pending, **b})
+            w["objects"].append(result)
+        p["item_proposal"] = None
+        p["revision"] = uid()
+    elif section == "items":
+        result = goods.create(d, b)
+    elif section == "move":
         actor = person(d, text(b.get("id"), 100, True))
         require(actor, "No such resident")
         relocate(d, actor, b.get("location"), True)
@@ -523,15 +732,48 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     elif section == "objects":
         obj = next((x for x in w["objects"] if x["id"] == b.get("id")), None)
         require(not b.get("id") or obj, "Unknown object")
-        fields = dict(
-            name=text(b.get("name"), 100, True),
-            description=text(b.get("description", "")),
-        )
-        if not obj:
-            obj = dict(id=uid())
-            w["objects"].append(obj)
-        obj.update(fields)
-        result = obj
+        result = goods.definition({**(obj or {}), **b})
+        if obj:
+            key = obj["id"]
+            owned = [i for i in d["items"].values() if i["type"] == key]
+            stacks = any(
+                q["inventory"].get(key)
+                for q in (*d["users"].values(), *d["npcs"].values())
+            )
+            require(
+                not result["unique"] or (not stacks and len(owned) <= 1),
+                "Multiple copies already exist",
+                409,
+            )
+            require(
+                result["portable"]
+                or (
+                    not stacks and all(i["holder"].startswith("place:") for i in owned)
+                ),
+                "Remove carried instances first",
+                409,
+            )
+            require(
+                result["writable"] or not any(i["entries"] for i in owned),
+                "Preserve existing documents",
+                409,
+            )
+            require(
+                result["container"]
+                or not any(
+                    i["open"]
+                    or any(
+                        x["holder"] == "item:" + i["id"] for x in d["items"].values()
+                    )
+                    for i in owned
+                ),
+                "Empty and close containers first",
+                409,
+            )
+            result["id"] = key
+            obj.update(result)
+        else:
+            w["objects"].append(result)
     elif section == "inventory":
         require(isinstance(b.get("id"), str))
         p = person(d, b["id"])
@@ -556,7 +798,17 @@ async def edit(wid: str, section: str, b: dict, req: Request):
             type(interval) == int and interval >= 30 and type(enabled) == bool,
             "Use an interval of at least 30 seconds",
         )
-        roads.configure(d, b, revised["locations"])
+        candidate = dict(d, world=deepcopy(w))
+        roads.configure(candidate, b, revised["locations"])
+        life.protect(d, revised["locations"])
+        require(
+            not any(
+                estate.owner(candidate["world"], r["destination"])
+                for r in candidate["world"]["routes"]
+            ),
+            "Vehicles cannot arrive inside a home",
+        )
+        w.update(candidate["world"])
         w.update(**revised, interval=interval, autonomous=enabled)
         due[wid] = time() + interval
         advance_clock(d)
@@ -572,6 +824,7 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         result = view(s)
     else:
         require(False, "Unknown operation", 404)
+    reconcile(d)
     save(d)
     return result
 
@@ -590,11 +843,60 @@ def player(d, b):
     return u
 
 
+@app.post(W + "/visit")
+async def visit(wid: str, b: dict):
+    d = get(wid)
+    u = player(d, b)
+    require(type(b.get("accept")) == bool)
+    if b["accept"]:
+        host = (u.get("invitation") or {}).get("host")
+        require(
+            not any(
+                s["id"] in tasks and host in s["active"] for s in d["sessions"].values()
+            ),
+            "Wait for this round to finish",
+            409,
+        )
+        estate.accept(d, u)
+        release(d, host)
+        release(d, u["id"])
+    else:
+        u["invitation"] = None
+    reconcile(d)
+    save(d)
+    return u
+
+
+@app.post(W + "/wake")
+async def wake(wid: str, b: dict):
+    d = get(wid)
+    u = player(d, b)
+    p = resident(d, b)
+    require(
+        p["location"] == u["location"] and life.can_wake(d["world"], p),
+        "Cannot wake that character",
+        409,
+    )
+    sleep.wake(d["world"], p)
+    p["revision"] = uid()
+    save(d)
+    return dict(awake=True)
+
+
+@app.post(W + "/interact")
+async def interact_object(wid: str, b: dict):
+    d = get(wid)
+    result = life.journal(d, player(d, b), b)
+    save(d)
+    return result
+
+
 @app.post(W + "/move")
 async def move(wid: str, b: dict):
     d = get(wid)
     u = player(d, b)
     relocate(d, u, b.get("location"))
+    reconcile(d)
     save(d)
     return u
 
@@ -613,6 +915,10 @@ async def start(wid: str, b: dict):
     d = get(wid)
     u = player(d, b)
     s = town.enter(d, u, b)
+    require(
+        not s.get("narrator") or not estate.owner(d["world"], s["location"]),
+        "Ask the narrator about a public location",
+    )
     d["sessions"][s["id"]] = s
     save(d)
     return town.display(d, s, u, view)
@@ -632,7 +938,9 @@ def inputs(d, s, key, instant=None):
         ids.extend(
             i
             for i, q in d["npcs"].items()
-            if q["location"] == p["location"] and i not in occupied(d)
+            if available_npc(q)
+            and q["location"] == p["location"]
+            and i not in occupied(d)
         )
     if p["private"] and s.get("public"):
         # A public audience can change while a request is running.
@@ -689,6 +997,7 @@ def inputs(d, s, key, instant=None):
     )
     town.enrich(world, world["scene"], p["location"])
     world["options"] = town.choices(d, p, s, world["scene"])
+    life.options(d, p, s, ids, world)
     if s.get("public"):
         heard = [m for m in s["messages"] if key in m.get("heard", [])]
         if s.get("ambient"):
@@ -718,6 +1027,7 @@ async def generate(wid, sid):
                 ids = [s["reply_to"]]
             streams[sid] = {}
             logs = {}
+            inputs_menu = {}
 
             async def one(i):
                 log = logs[i] = dict(id=uid(), npc=i, session=sid, time=now())
@@ -727,7 +1037,18 @@ async def generate(wid, sid):
                         streams[sid][i] = value
 
                     if narrator:
-                        w = d["world"]
+                        w = dict(d["world"])
+                        w.update(
+                            life.public_world(
+                                d,
+                                None,
+                                dict(
+                                    locations=w["locations"],
+                                    events=w["events"],
+                                    exits=[],
+                                ),
+                            )
+                        )
                         choice = await engine.narrate(
                             w,
                             town.enrich(
@@ -743,6 +1064,7 @@ async def generate(wid, sid):
                         )
                     else:
                         args = deepcopy(inputs(d, s, i, instant))
+                        inputs_menu[i] = args[1]["options"]
                         choice = await engine.decide(*args, partial, log)
                         choice["selected"] = args[1]["options"].get(
                             choice.get("travel"), ("stay", "")
@@ -789,11 +1111,24 @@ async def generate(wid, sid):
                     continue
                 op, target = choice["selected"]
                 p = d["npcs"][key]
+                p["object_cursor"] = p.get("object_cursor", 0) + sum(
+                    op == "item" for op, _ in inputs_menu[key].values()
+                )
+                p.pop("observation", None)
+                sleep.contact(d["world"], p, [*s["players"], *s["active"]])
+                try:
+                    life.apply(d, p, s, op, target, choice)
+                except HTTPException as error:
+                    choice["trade"] = None
+                    p["observation"] = dict(
+                        text=str(error.detail), group=[*s["players"], *s["active"]]
+                    )
                 if op == "private":
                     s["public"] = False
                     s.pop("witnesses", None)
                     if (
                         target in occupied(d)
+                        or not available_npc(d["npcs"][target])
                         or d["npcs"][target]["location"] != p["location"]
                     ):
                         s["error"] = "Private conversation partner no longer available"
@@ -811,6 +1146,7 @@ async def generate(wid, sid):
                                 not appt or not appt["mandatory"],
                                 "Mandatory appointment",
                             )
+                            require(estate.allowed(d, p, target), "Private home")
                             roads.move(d["world"], p, target)
                             choice["leave"] = True
                     except HTTPException as error:
@@ -841,6 +1177,7 @@ async def generate(wid, sid):
                 end(s)
             if s.get("room"):
                 s["active"] = []
+            reconcile(d)
             save(d)
             if s.get("reply_to") and s["status"] == "open" and s["round"] == 1:
                 continue

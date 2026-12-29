@@ -8,5 +8,9 @@
 !scenery.py
 !roads.py
 !community.py
+!goods.py
+!estate.py
+!sleep.py
+!life.py
 !web/
 !web/**

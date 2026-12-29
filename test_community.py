@@ -59,7 +59,8 @@ def test_locks_and_appointments(client, monkeypatch):
     p["schedule"] = [dict(time="00:00", minutes=1440, mandatory=True, location="inn")]
     c.post(W + "/admin/npcs", json=p).raise_for_status()
     assert c.get(W + "/admin/state").json()["npcs"][0]["location"] == "deck"
-    future = datetime.now(timezone.utc) + timedelta(days=2)
+    # At exactly 48 hours the second exhaustion sleep begins. Check while awake.
+    future = datetime.now(timezone.utc) + timedelta(hours=47)
     monkeypatch.setattr(roads, "_real", lambda: future)
     move(c, A, "pier")
     assert c.get(W + "/admin/state").json()["npcs"][0]["location"] == "inn"
