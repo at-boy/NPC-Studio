@@ -78,6 +78,7 @@ async function load(poll=false){
   data=snapshot;
   if(poll){
     if(tab==="Sessions"&&selected&&!modal.open)showSession();
+    if(tab==="Model logs"&&!modal.open&&$("#log-summary"))$("#log-summary").refresh();
     if(tab==="Activity"&&!modal.open&&$("#timeline")){
       const clock=$("#world-clock");
       if(!clock.contains(document.activeElement))clock.innerHTML=clockPanel();
@@ -540,7 +541,7 @@ function render(){
   }else if(tab==="World"){
     worldEditor(body,data.world);
   }else if(tab==="Model logs"){
-    body.innerHTML=data.logs.slice().sort((a,b)=>b.time.localeCompare(a.time)).map(modelLogCard).join("")||empty("Model calls will appear here.");
+    showModelLogs(body);
   }else{
     const p=data.providers;
     body.innerHTML=`<div class="grid"><form class="card stack" data-form="providers"><h2>Model defaults</h2>
@@ -552,6 +553,83 @@ function render(){
 const metricFormat=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const metric=(value,unit="")=>Number.isFinite(value)?metricFormat.format(value)+unit:"Unavailable";
 const elapsed=value=>value>=1000?metric(value/1000," s"):metric(value," ms");
+function logSummary(logs){
+  const calls=logs.filter(l=>Number.isFinite(l.metrics?.request_bytes));
+  if(!calls.length)return '<p class="card">No measured model requests yet.</p>';
+  const successful=calls.filter(l=>l.status==="complete");
+  const failed=calls.filter(l=>l.status==="failed").length;
+  const cancelled=calls.filter(l=>l.status==="cancelled").length;
+  function stat(label,key,format,percentile=false){
+    const values=successful.map(l=>l.metrics[key]).filter(Number.isFinite);
+    let value;
+    if(values.length){
+      value=percentile
+        ?values.sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1]
+        :values.reduce((sum,n)=>sum+n,0)/values.length;
+    }
+    const count=values.length===1?"1 call":metric(values.length)+" calls";
+    return `<div class="row"><small>${label} · ${count}</small><strong>${esc(format(value))}</strong></div>`;
+  }
+  const bytes=n=>metric(n," B");
+  const group=(title,rows)=>`<section class="card stack"><strong class="eyebrow">${title}</strong>${rows.join("")}</section>`;
+  return `<div class="stack">
+    <div class="row"><h3>${metric(calls.length)} model requests</h3>
+      <small>${metric(successful.length)} complete · ${metric(failed)} failed · ${metric(cancelled)} cancelled</small>
+    </div>
+    <div class="grid">
+      ${group("Response time",[
+        stat("Average elapsed","elapsed_ms",elapsed),
+        stat("95th percentile","elapsed_ms",elapsed,true),
+        stat("First text","first_content_ms",elapsed),
+        stat("Provider time","provider_ms",elapsed)])}
+      ${group("Tokens per call",[
+        stat("Input","prompt_tokens",metric),
+        stat("Cached","cached_tokens",metric),
+        stat("Output","output_tokens",metric),
+        stat("Generation","tokens_per_second",n=>metric(n," tokens/s"))])}
+      ${group("Bytes per call",[
+        stat("Request","request_bytes",bytes),
+        stat("Response text","response_bytes",bytes),
+        stat("Downloaded body","stream_bytes",bytes)])}
+    </div>
+    <small>World averages use completed calls with each measurement available. The 95th percentile is the time within which 95% of measured calls finished.${successful.some(l=>l.metrics.reconstructed)?" Older request sizes are estimates.":""}</small>
+  </div>`;
+}
+
+function showModelLogs(body){
+  body.innerHTML='<div id="log-summary"></div><div class="stack" id="log-list"></div><button id="older-logs" type="button">Show older entries</button>';
+  const summary=$("#log-summary"),list=$("#log-list"),more=$("#older-logs");
+  let limit=50, previous=-1;
+  function refresh(force=false){
+    if(!force&&previous===data.logs.length)return;
+    if(!force&&(document.activeElement?.closest("#log-list")||window.scrollY>100)){
+      summary.innerHTML=logSummary(data.logs);
+      return;
+    }
+    previous=data.logs.length;
+    summary.innerHTML=logSummary(data.logs);
+    const rows=data.logs.slice().reverse().sort((a,b)=>b.time.localeCompare(a.time));
+    const visible=rows.slice(0,limit);
+    const existing=new Map(Array.from(list.children,node=>[node.dataset.logId,node]));
+    const fragment=document.createDocumentFragment();
+    for(const entry of visible){
+      let card=existing.get(entry.id);
+      if(!card){
+        const template=document.createElement("template");
+        template.innerHTML=modelLogCard(entry);
+        card=template.content.firstElementChild;
+        card.dataset.logId=entry.id;
+      }
+      fragment.append(card);
+    }
+    list.replaceChildren(fragment);
+    more.hidden=limit>=rows.length;
+  }
+  more.onclick=()=>{limit+=50;refresh(true)};
+  summary.refresh=()=>refresh();
+  refresh();
+}
+
 function modelLogCard(l){
   const m=l.metrics;
   const stats=m?[
@@ -1010,7 +1088,7 @@ $("#logout").onclick=()=>guard(async()=>{
 let polling=false;
 setInterval(async()=>{
   if(polling||working||studio.hidden||modal.open||document.hidden)return;
-  if(tab!=="Activity"&&!(tab==="Sessions"&&selected))return;
+  if(tab!=="Activity"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
   polling=true;
   try{await load(true)}catch(err){toast(err.message,true)}finally{polling=false}
 },1800);
