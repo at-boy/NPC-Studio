@@ -1,4 +1,7 @@
 import asyncio, sys, activity, trial
+import re
+from store import trial_time
+from fastapi import Depends
 import base64
 import fcntl
 from functools import lru_cache
@@ -38,6 +41,7 @@ from domain import (
 from store import Store, character, documents, founding, new_world, now, read, uid
 
 LAB = os.getenv("STUDIO_TRIAL") == "1"
+PLAY = os.getenv("STUDIO_TRIAL_PLAY") == "1"
 COOKIE = "studio_trial" if LAB else "studio"
 WEB = Path(__file__).parent / "web"
 BASE = "/api/v1/worlds"
@@ -115,7 +119,7 @@ def expire():
     for d in worlds.values():
         for s in d["sessions"].values():
             if (
-                limit > 0
+                limit > 0 and not LAB
                 and s["status"] == "open"
                 and s["id"] not in tasks
                 and time() - datetime.fromisoformat(s["updated"]).timestamp() > limit
@@ -540,6 +544,15 @@ async def boundary(request: Request, call_next):
             request.method == "POST"
             and path in ("/api/v1/admin/login", "/api/v1/admin/logout")
         )
+        if PLAY:
+            suffix = path.removeprefix(BASE+"/default/")
+            allowed = allowed or (
+                request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
+                or request.method=="POST" and (
+                    suffix in {"users","sessions","move","interact","wake","visit","depart"}
+                    or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
+                )
+            )
         if not allowed:
             return JSONResponse({"detail": "Read-only observation world"}, 403)
     if request.url.path.startswith("/api/"):
@@ -556,11 +569,40 @@ async def boundary(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    if request.url.path in ("/", "/admin", "/watch"):
+    if request.url.path in ("/", "/admin", "/watch", "/play"):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
         )
     return response
+
+
+@app.get("/play")
+async def play():
+    require(LAB and PLAY, "Player access unavailable", 404)
+    return FileResponse(WEB / "index.html")
+
+
+async def player_clock():
+    if not LAB:
+        yield
+        return
+    w = worlds["default"]["world"]
+    e = w["experiment"]
+    require(PLAY and e["status"] == "running" and e["hours"] < e["duration"],
+            "This trial is not accepting player turns", 409)
+    token=trial_time.set(w["clock_world"])
+    try:
+        yield
+    finally:
+        trial_time.reset(token)
+
+
+def player_marker(d, user, key, label):
+    if LAB and PLAY:
+        e = d["world"]["experiment"]
+        if key not in e:
+            e[key] = e["hours"]
+            activity.record(d, "Experiment", label, user["name"], location=user["location"])
 
 
 @app.get("/watch")
@@ -724,7 +766,7 @@ async def log(wid: str, key: str, req: Request):
     return dict(record, metrics=engine.metrics_for(record))
 
 
-@app.post(W + "/users")
+@app.post(W + "/users", dependencies=[Depends(player_clock)])
 async def register(wid: str, b: dict):
     d = get(wid)
     name = text(b.get("username"), 60, True)
@@ -732,7 +774,8 @@ async def register(wid: str, b: dict):
     if not u:
         u = dict(id=uid(), name=name, inventory={}, location="")
         d["users"][u["id"]] = u
-        save(d)
+    player_marker(d, u, "player_from", "First player entered Greyhaven")
+    save(d)
     town.seen[u["id"]] = time()
     return u
 
@@ -1030,11 +1073,12 @@ def authorize(d, sid, username):
 def player(d, b):
     u = find_user(d, b.get("username"))
     require(u, "Choose a username first")
+    player_marker(d, u, "player_from", "First player entered Greyhaven")
     town.seen[u["id"]] = time()
     return u
 
 
-@app.post(W + "/visit")
+@app.post(W + "/visit", dependencies=[Depends(player_clock)])
 async def visit(wid: str, b: dict):
     d = get(wid)
     u = player(d, b)
@@ -1068,7 +1112,7 @@ async def visit(wid: str, b: dict):
     return u
 
 
-@app.post(W + "/wake")
+@app.post(W + "/wake", dependencies=[Depends(player_clock)])
 async def wake(wid: str, b: dict):
     d = get(wid)
     u = player(d, b)
@@ -1085,7 +1129,7 @@ async def wake(wid: str, b: dict):
     return dict(awake=True)
 
 
-@app.post(W + "/interact")
+@app.post(W + "/interact", dependencies=[Depends(player_clock)])
 async def interact_object(wid: str, b: dict):
     d = get(wid)
     result = life.journal(d, player(d, b), b)
@@ -1093,7 +1137,7 @@ async def interact_object(wid: str, b: dict):
     return result
 
 
-@app.post(W + "/move")
+@app.post(W + "/move", dependencies=[Depends(player_clock)])
 async def move(wid: str, b: dict):
     d = get(wid)
     u = player(d, b)
@@ -1103,7 +1147,7 @@ async def move(wid: str, b: dict):
     return u
 
 
-@app.post(W + "/depart")
+@app.post(W + "/depart", dependencies=[Depends(player_clock)])
 async def depart(wid: str, b: dict):
     d = get(wid)
     result = roads.depart(d["world"], b.get("route"), player(d, b), "player")
@@ -1119,7 +1163,7 @@ async def depart(wid: str, b: dict):
     return result
 
 
-@app.post(W + "/sessions")
+@app.post(W + "/sessions", dependencies=[Depends(player_clock)])
 async def start(wid: str, b: dict):
     expire()
     d = get(wid)
@@ -1289,8 +1333,8 @@ async def generate(wid, sid):
                             log,
                         )
                     else:
-                        if s.get("reply_to") and d["world"].get("experiment", {}).get("step")==0.5:
-                            served = d["world"]["experiment"]["served"]
+                        if (s.get("reply_to") or s.get("user")) and d["world"].get("experiment", {}).get("step")==0.5:
+                            served = d["world"]["experiment"].setdefault("served", [])
                             if i not in served:
                                 served.append(i)
                         d["npcs"][i].pop("idle_since", None)
@@ -1355,6 +1399,9 @@ async def generate(wid, sid):
                     message(
                         s, dict(id="narrator", name="World narrator"), choice["speech"]
                     )
+                    if LAB:
+                        activity.record(d, "Narrator", "World narrator replied",
+                                        location=s["location"],session=sid,log=logs[key]["id"])
                     continue
                 op, target = choice["selected"]
                 problem = ""
@@ -1582,7 +1629,7 @@ async def control(wid: str, sid: str, op: str, req: Request):
     return {}
 
 
-@app.post(W + "/sessions/{sid}/{op}")
+@app.post(W + "/sessions/{sid}/{op}", dependencies=[Depends(player_clock)])
 async def interact(wid: str, sid: str, op: str, b: dict):
     d = get(wid)
     s = authorize(d, sid, b.get("username"))
@@ -1609,6 +1656,7 @@ async def interact(wid: str, sid: str, op: str, b: dict):
         speech, action = text(b.get("speech", "")), text(b.get("action", ""))
         require(speech or action, "Say or do something")
         town.room_round(d, s, u)
+        player_marker(d, u, "player_message_from", "First player message")
         message(s, u, speech, action)
         town.record(d, s, len(s["messages"]) - 1)
     elif op == "trade":

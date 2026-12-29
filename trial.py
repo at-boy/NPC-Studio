@@ -40,6 +40,21 @@ async def settle(d, api):
         await asyncio.gather(*(api.reflect_once(d, p) for p in waiting[i : i + 3]))
 
 
+async def player_window(d, api):
+    if not getattr(api, "PLAY", False):
+        return
+    if api.town.online(d):
+        # Give players a chance to start a conversation between busy batches.
+        await asyncio.sleep(10)
+    while pending := [job for sid, job in api.tasks.items()
+                      if sid in d["sessions"] and not job.done()]:
+        await asyncio.wait(pending)
+    for s in d["sessions"].values():
+        if (s.get("user") and not s.get("room") and s["status"]=="open"
+                and not any(api.time()-api.town.seen.get(k,0) < 120 for k in s["players"])):
+            domain.end(s)
+
+
 async def run(d, api):
     w = d["world"]
     e = w["experiment"]
@@ -72,6 +87,7 @@ async def run(d, api):
                     jobs.append(api.tasks[view["id"]])
                 await asyncio.gather(*jobs)
                 api.save(d)
+            await player_window(d, api)
             if half:
                 e["served"] = [k for k,p in d["npcs"].items() if p["condition"]["state"] != "awake"]
             e["hours"] += 0.5 if half else 1
