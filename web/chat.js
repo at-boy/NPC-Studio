@@ -1,6 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const paths={
+  book:"M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15",
   menu:"M3 5h18M3 12h18M3 19h18",
   back:"M20 12H4l7-7M4 12l7 7",
   user:"M5 21v-2a7 5 0 0 1 14 0v2M12 3a4 4 0 1 1 0 8 4 4 0 1 1 0-8",
@@ -29,9 +30,9 @@ let messageTimer,refreshTimer,painted={};
 const world=()=>$("world").value;
 const api=()=>"/api/v1/worlds/"+encodeURIComponent(world());
 const npc=id=>data.npcs.find(n=>n.id===id);
-const name=id=>npc(id)?.name||(id===data.user?.id?data.user.name:id);
+const name=id=>id==="narrator"?"World narrator":npc(id)?.name||(id===data.user?.id?data.user.name:id);
 const active=()=>data.sessions.find(s=>s.id===sid);
-const names=s=>s.npcs.map(name).join(", ");
+const names=s=>s.narrator?"World narrator":s.npcs.map(name).join(", ");
 const title=s=>names(s)+(s.status==="open"?" · Active":"");
 function error(err){
   const p=$("alert");($("modal").open?$("modal"):document.body).append(p);
@@ -85,12 +86,13 @@ $("new").onclick=$("back").onclick=()=>visit();
 function signOut(){
   if(pending)return;
   username="";data={...data,user:null,sessions:[]};
-  for(const key of ["party","log","state","heading","content"])$(key).replaceChildren();
+  for(const key of ["party","log","state","heading","content","currentScene"])$(key).replaceChildren();
   $("alert").hidden=true;$("enter").reset();visit();
   $("lobby").scrollTop=0;$("username").focus();
 }
 $("identity").onclick=signOut;
 $("world").onchange=()=>{
+  $("location").value="";
   data={npcs:[],sessions:[],objects:[]};$("world").blur();signOut();
 };
 $("enter").onsubmit=e=>{
@@ -99,9 +101,16 @@ $("enter").onsubmit=e=>{
   if(!input)return error(Error("Please enter a username."));
   post("/users",{username:input},u=>{username=u.name||input;painted={}});
 };
-$("begin").onclick=()=>post("/sessions",{npcs:[...chosen]},s=>{sid=s.id;chosen.clear();painted={};$("compose").reset()});
+function begin(narrator){
+  const party=narrator?{narrator:true}:{npcs:[...chosen]};
+  post("/sessions",{...party,location:$("location").value},s=>{
+    sid=s.id;chosen.clear();painted={};$("compose").reset();
+  });
+}
+$("begin").onclick=()=>begin(false);
+$("narrate").onclick=()=>begin(true);
 const sessionPath=verb=>"/sessions/"+encodeURIComponent(sid)+"/"+verb;
-$("end").onclick=()=>{if(confirm("End this session and release its characters? Your history will remain available."))post(sessionPath("end"))};
+$("end").onclick=()=>{if(confirm("End this session? Your history will remain available."))post(sessionPath("end"))};
 $("stop").onclick=()=>post(sessionPath("cancel"));
 $("compose").onsubmit=e=>{
   e.preventDefault();
@@ -142,6 +151,59 @@ function sheet(n){
   showModal(n.name,cover(n),el("p",n.description),el("h3","Inventory"),items(n.inventory));
 }
 $("pack").onclick=$("quick").onclick=()=>showModal("My inventory",items(data.user.inventory));
+function scene(s){
+  const w=data.world||{},places=w.locations||[];
+  const place=s?places.find(p=>s.location?p.id===s.location:p.name===s.location_name):
+    places.find(p=>p.id===$("location").value);
+  const title=place?.name||s?.location_name||w.name;
+  const events=(w.events||[]).filter(e=>!e.location||e.location===place?.id||s?.narrator||(!s&&!place));
+  return {w,places,place,title,events};
+}
+function sceneDetails(){
+  const {w,place,places,title,events}=scene(active());
+  const info=el("section");info.id="sceneDetails";
+  for(const entry of [place,w]){
+    if(!entry)continue;
+    if(entry.name!==title)info.append(el("h3",entry.name));
+    if(entry.description)info.append(el("p",entry.description));
+    if(entry.environment)info.append(el("p",entry.environment));
+  }
+  if(w.timezone){
+    let zone=w.timezone;
+    try{zone=new Date(w.local_time||Date.now()).toLocaleString(undefined,{timeZone:w.timezone})+" · "+zone}catch{}
+    info.append(el("small",zone));
+  }
+  info.append(el("h3","Happening now"));
+  if(!events.length)info.append(el("p","No events are underway."));
+  for(const event of events){
+    const location=places.find(p=>p.id===event.location);
+    info.append(el("strong",event.name+(location?" · "+location.name:"")));
+    if(event.description)info.append(el("p",event.description));
+  }
+  showModal(title,info);
+}
+function drawScene(s){
+  const picker=$("location"),w=data.world||{};
+  $("scene").hidden=!w.name;
+  $("narrate").disabled=!data.user;
+  if(!s&&changed("locations",w.locations||[])){
+    const selected=picker.value;
+    picker.replaceChildren(new Option("No specific location",""));
+    for(const place of w.locations||[])picker.add(new Option(place.name,place.id));
+    if((w.locations||[]).some(p=>p.id===selected))picker.value=selected;
+  }
+  const {title,place,events}=scene(s);
+  const detail=place?.environment||place?.description||w.environment||w.description;
+  const localEvent=events.find(e=>!e.location||e.location===place?.id);
+  const line=[title,w.local_time?.slice(11,16),localEvent?.name||detail].filter(Boolean).join(" · ");
+  const label=events.length?events.length+(events.length===1?" event":" events")+" ↗":"Scene details ↗";
+  const preview=s?$("currentScene"):$("preview");
+  if(changed(preview.id,[line,label])){
+    preview.replaceChildren(el("span",line),el("b",label));
+    preview.onclick=sceneDetails;
+  }
+}
+$("location").onchange=()=>drawScene();
 function drawRoster(){
   const container=$("roster");
   for(const id of chosen)if(!npc(id)||npc(id).busy)chosen.delete(id);
@@ -170,6 +232,7 @@ function drawRoster(){
 }
 function render(){
   const s=active();
+  drawScene(s);
   $("lobby").hidden=!!s;$("thread").hidden=!s;
   $("enter").hidden=!!data.user;
   $("pack").disabled=$("quick").disabled=!data.user;
@@ -180,14 +243,15 @@ function render(){
     history.replaceChildren();
     for(const t of sessions){
       const link=button("",()=>visit(t.id),sid===t.id?"current":"");
-      const text=el("span",names(t));text.append(el("small",(t.status==="open"?"Active · ":"")+new Date(t.updated).toLocaleDateString()));
-      link.append(t.npcs.length===1&&npc(t.npcs[0])?avatar(npc(t.npcs[0])):icon("bubble"),text);history.append(link);
+      const text=el("span",names(t));text.append(el("small",(t.status==="open"?"Active · ":"")+(t.location_name?t.location_name+" · ":"")+new Date(t.updated).toLocaleDateString()));
+      link.append(t.npcs.length===1&&npc(t.npcs[0])?avatar(npc(t.npcs[0])):icon(t.narrator?"book":"bubble"),text);history.append(link);
     }
     if(!sessions.length)history.append(el("p",username?"No conversations yet.":"Enter your username to see past conversations."));
   }
   if(!s){drawRoster();return}
   if(changed("party",[s.id,s.active,s.status])){
     const party=$("party");party.replaceChildren();
+    if(s.narrator){const h=el("h2",names(s));h.prepend(icon("book"));party.append(h)}
     for(const id of s.npcs){
       const person=button(name(id)+(s.status==="open"&&!s.active.includes(id)?" · Left":""),()=>sheet(npc(id)));
       if(npc(id))person.prepend(avatar(npc(id)));
@@ -196,13 +260,15 @@ function render(){
   }
   const ended=s.status!=="open";
   $("compose").hidden=$("end").hidden=ended;
+  $("trade").hidden=$("action").hidden=!!s.narrator;
+  $("speech").placeholder=s.narrator?"Ask about this world…":"Speak to the room…";
   $("trade").disabled=$("send").disabled=s.busy;
   $("stop").hidden=!s.busy;
-  $("state").textContent=s.error|| (ended?"Session ended":s.busy?"Waiting for replies…":"");
+  $("state").textContent=s.error|| (ended?"Session ended":s.busy?(s.narrator?"The narrator is writing…":"Waiting for replies…"):"");
   if(!changed("log",[s.id,s.messages,s.offers,s.partial,s.status,s.busy]))return;
   const log=$("log"),scroll=log.scrollHeight-log.scrollTop-log.clientHeight<80||log.dataset.id!==sid;
   log.dataset.id=sid;log.replaceChildren();
-  if(!s.messages.length)log.append(el("p","The room is quiet. Start with a greeting or an action."));
+  if(!s.messages.length)log.append(el("p",s.narrator?"Ask about the setting, local events or what you can see around you.":"The room is quiet. Start with a greeting or an action."));
   for(const m of s.messages){
     const entry=el("article","",m.sender===data.user.id?"mine":"");
     const header=el("header",m.name);
