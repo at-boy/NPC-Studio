@@ -12,6 +12,9 @@ from pathlib import Path
 from time import time
 
 import engine
+import community as town
+import roads
+from fastapi import HTTPException
 import scenery
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -43,6 +46,7 @@ DEFAULT = dict(
 )
 tasks, streams, automatic, tokens, failures = {}, {}, set(), {}, {}
 cache = {}
+due = {}
 
 
 def save(d, extra=None):
@@ -76,7 +80,9 @@ def auth(req):
 
 def get(wid):
     require(wid in worlds, "Unknown world", 404)
-    return worlds[wid]
+    d = worlds[wid]
+    advance_clock(d)
+    return d
 
 
 def session(d, sid):
@@ -108,9 +114,98 @@ def expire():
                 save(d)
 
 
+def release(d, key):
+    for s in d["sessions"].values():
+        if s["status"] != "open" or s.get("narrator"):
+            continue
+        if key in s["active"] or (key in s["players"] and not s.get("public")):
+            job = tasks.get(s["id"])
+            if job:
+                job.cancel()
+            end(s)
+
+
+def relocate(d, p, location, admin=False):
+    old = p.get("location", "")
+    roads.move(d["world"], p, location, admin)
+    if old != p["location"]:
+        p["revision"] = uid()
+        release(d, p["id"])
+
+
+def advance_clock(d):
+    w = d["world"]
+    changed = roads.tick(w)
+    for p in d["npcs"].values():
+        appt = roads.appointment(w, p)
+        if appt and appt["mandatory"] and p["location"] != appt["location"]:
+            try:
+                relocate(d, p, appt["location"], True)
+                changed = True
+            except HTTPException as error:
+                if error.status_code != 409:
+                    raise
+    if changed:
+        save(d)
+
+
+def think(d):
+    w = d["world"]
+    busy = occupied(d)
+    free = [p for p in d["npcs"].values() if p["id"] not in busy]
+    require(free, "No free NPCs", 409)
+    p = min(free, key=lambda n: n.get("last_free_turn", ""))
+    key = p["id"]
+    p["last_free_turn"] = now()
+    # Reserve one actor without creating a fictitious player.
+    s = dict(
+        id=uid(),
+        user="",
+        username="",
+        players=[],
+        npcs=[key],
+        active=[key],
+        ambient=True,
+        public=True,
+        location=p["location"],
+        location_name=town.label(w, p["location"]),
+        narrator=False,
+        status="open",
+        round=0,
+        max_rounds=1,
+        created=now(),
+        updated=now(),
+        error="",
+        messages=[],
+        offers=[],
+        departures={},
+        topic="",
+        witnesses=[],
+    )
+    d["sessions"][s["id"]] = s
+    save(d)
+    launch(w["id"], s)
+    return view(s)
+
+
 async def cleanup():
     while True:
-        await asyncio.sleep(30)
+        await asyncio.sleep(1)
+        for wid, d in list(worlds.items()):
+            try:
+                advance_clock(d)
+                w = d["world"]
+                if time() >= due[wid]:
+                    due[wid] = time() + w["interval"]
+                    if (
+                        w["autonomous"]
+                        and not town.online(d)
+                        and not (tasks.keys() & d["sessions"].keys())
+                        and occupied(d) != set(d["npcs"])
+                    ):
+                        think(d)
+            except Exception:
+                logging.exception("World clock failed")
         expire()
 
 
@@ -123,6 +218,8 @@ async def lifespan(app):
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     db = Store(root)
     cache.clear()
+    town.seen.clear()
+    due.clear()
     tokens.clear()
     worlds = db.load()
     providers = read(db.root / "config/providers.json", DEFAULT.copy())
@@ -136,6 +233,9 @@ async def lifespan(app):
     if not worlds:
         save(founding())
     for d in worlds.values():
+        town.initialize(d)
+        due[d["world"]["id"]] = time() + d["world"]["interval"]
+        advance_clock(d)
         save(d)
     db.commit({"config/providers.json": providers})
     expire()
@@ -227,7 +327,10 @@ async def create(b: dict, req: Request):
     auth(req)
     key = uid()
     name = text(b.get("name"), 100, True)
-    save(new_world(key, name))
+    d = new_world(key, name)
+    town.initialize(d)
+    due[key] = time() + d["world"]["interval"]
+    save(d)
     return dict(id=key, name=name)
 
 
@@ -235,10 +338,17 @@ async def create(b: dict, req: Request):
 async def state(wid: str, username: str = ""):
     d = get(wid)
     u = find_user(d, username)
+    if u:
+        town.seen[u["id"]] = time()
     busy = occupied(d)
     w = d["world"]
     return dict(
-        world=scenery.current(w),
+        world=town.world_view(w, u),
+        players=[
+            dict(id=q["id"], name=q["name"], location=q["location"])
+            for q in town.online(d)
+            if u and q != u and q["location"] == u["location"]
+        ],
         objects=w["objects"],
         user=u,
         npcs=[
@@ -250,9 +360,12 @@ async def state(wid: str, username: str = ""):
                 busy=p["id"] in busy,
             )
             for p in d["npcs"].values()
+            if not u or p["location"] == u["location"]
         ],
         sessions=[
-            view(s) for s in d["sessions"].values() if u and s["user"] == u["id"]
+            town.display(d, s, u, view)
+            for s in d["sessions"].values()
+            if town.allowed(s, u)
         ],
     )
 
@@ -264,12 +377,15 @@ async def manage(wid: str, req: Request):
     busy = occupied(d)
     return dict(
         world=d["world"],
+        local_time=scenery.current(d["world"], roads.world_now(d["world"]))[
+            "local_time"
+        ],
         objects=d["world"]["objects"],
         providers=providers,
         users=list(d["users"].values()),
         npcs=[dict(p, busy=p["id"] in busy) for p in d["npcs"].values()],
         logs=list(d["logs"].values()),
-        sessions=[view(s) for s in d["sessions"].values()],
+        sessions=[town.display(d, s, None, view) for s in d["sessions"].values()],
     )
 
 
@@ -286,9 +402,10 @@ async def register(wid: str, b: dict):
     name = text(b.get("username"), 60, True)
     u = find_user(d, name)
     if not u:
-        u = dict(id=uid(), name=name, inventory={})
+        u = dict(id=uid(), name=name, inventory={}, location="")
         d["users"][u["id"]] = u
         save(d)
+    town.seen[u["id"]] = time()
     return u
 
 
@@ -378,6 +495,10 @@ def edit_npc(d, b):
             )
         )
     p.update(memories=updated, revision=uid())
+    p["schedule"] = roads.schedule(d["world"], b.get("schedule", p.get("schedule", [])))
+    p.setdefault("location", "")
+    if p["location"] != b.get("location", p["location"]):
+        relocate(d, p, b["location"], True)
     d["npcs"][p["id"]] = p
     return p
 
@@ -389,7 +510,15 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     d = get(wid)
     w = d["world"]
     result = {}
-    if section == "npcs":
+    if section == "move":
+        actor = person(d, text(b.get("id"), 100, True))
+        require(actor, "No such resident")
+        relocate(d, actor, b.get("location"), True)
+    elif section == "depart":
+        result = roads.depart(w, b.get("route"), None, "admin")
+    elif section == "think":
+        return think(d)
+    elif section == "npcs":
         result = edit_npc(d, b)
     elif section == "objects":
         obj = next((x for x in w["objects"] if x["id"] == b.get("id")), None)
@@ -420,13 +549,25 @@ async def edit(wid: str, section: str, b: dict, req: Request):
             "Wait for active rounds to finish before changing world rules.",
             409,
         )
-        w.update(scenery.validate(w, b, d["sessions"].values()))
+        revised = scenery.validate(w, b, d["sessions"].values())
+        interval = b.get("interval", w["interval"])
+        enabled = b.get("autonomous", w["autonomous"])
+        require(
+            type(interval) == int and interval >= 30 and type(enabled) == bool,
+            "Use an interval of at least 30 seconds",
+        )
+        roads.configure(d, b, revised["locations"])
+        w.update(**revised, interval=interval, autonomous=enabled)
+        due[wid] = time() + interval
+        advance_clock(d)
         labels = {p["id"]: p["name"] for p in w["locations"]}
         for s in d["sessions"].values():
             if s["status"] == "open" and s.get("location"):
                 s["location_name"] = labels[s["location"]]
     elif section == "sessions":
         s = create_session(d, b, True)
+        if s["public"]:
+            s["witnesses"] = []
         d["sessions"][s["id"]] = s
         result = view(s)
     else:
@@ -438,28 +579,71 @@ async def edit(wid: str, section: str, b: dict, req: Request):
 def authorize(d, sid, username):
     s = session(d, sid)
     u = find_user(d, username)
-    require(u and s["user"] == u["id"], "This session belongs to someone else", 403)
+    require(town.allowed(s, u), "This session belongs to someone else", 403)
     return s
+
+
+def player(d, b):
+    u = find_user(d, b.get("username"))
+    require(u, "Choose a username first")
+    town.seen[u["id"]] = time()
+    return u
+
+
+@app.post(W + "/move")
+async def move(wid: str, b: dict):
+    d = get(wid)
+    u = player(d, b)
+    relocate(d, u, b.get("location"))
+    save(d)
+    return u
+
+
+@app.post(W + "/depart")
+async def depart(wid: str, b: dict):
+    d = get(wid)
+    result = roads.depart(d["world"], b.get("route"), player(d, b), "player")
+    save(d)
+    return result
 
 
 @app.post(W + "/sessions")
 async def start(wid: str, b: dict):
     expire()
     d = get(wid)
-    s = create_session(d, b, False)
+    u = player(d, b)
+    s = town.enter(d, u, b)
     d["sessions"][s["id"]] = s
     save(d)
-    return view(s)
+    return town.display(d, s, u, view)
 
 
 @app.get(W + "/sessions/{sid}/messages")
 async def history(wid: str, sid: str, username: str):
-    return view(authorize(get(wid), sid, username))
+    d = get(wid)
+    return town.display(d, authorize(d, sid, username), find_user(d, username), view)
 
 
 def inputs(d, s, key, instant=None):
     p = deepcopy(d["npcs"][key])
-    ids = [i for i in [*s["active"], s["user"]] if i]
+    p.setdefault("location", "")
+    ids = [*s["active"], *s["players"]]
+    if s.get("ambient"):
+        ids.extend(
+            i
+            for i, q in d["npcs"].items()
+            if q["location"] == p["location"] and i not in occupied(d)
+        )
+    if p["private"] and s.get("public"):
+        # A public audience can change while a request is running.
+        p["memories"] = []
+        p["relationships"] = {
+            i: v
+            for i, v in p["relationships"].items()
+            if i not in p.get("relationship_groups", {})
+        }
+        if p.get("goal_group"):
+            p["goals"] = ""
     if p["private"]:
         p["memories"] = [m for m in p["memories"] if set(m["participants"]) == set(ids)]
         if set(p.get("goal_group", ids)) != set(ids):
@@ -479,7 +663,7 @@ def inputs(d, s, key, instant=None):
                 i == key
                 or old["id"] == s["id"]
                 or key not in old["npcs"]
-                or i not in [*old["npcs"], old["user"]]
+                or i not in [*old["npcs"], *old["players"]]
             ):
                 continue
             stamps = [
@@ -497,10 +681,28 @@ def inputs(d, s, key, instant=None):
                 last_met=met,
             )
         )
+    if "clock_real" not in d["world"]:
+        roads.init(d["world"])
     world = dict(
         d["world"],
         scene=scenery.scene(d["world"], s.get("location", ""), instant=instant),
     )
+    town.enrich(world, world["scene"], p["location"])
+    world["options"] = town.choices(d, p, s, world["scene"])
+    if s.get("public"):
+        heard = [m for m in s["messages"] if key in m.get("heard", [])]
+        if s.get("ambient"):
+            heard = sorted(
+                (
+                    m
+                    for other in d["sessions"].values()
+                    if other.get("public") and other["location"] == s["location"]
+                    for m in other["messages"]
+                    if key in m.get("heard", [])
+                ),
+                key=lambda m: m["time"],
+            )[-12:]
+        s = dict(s, messages=heard)
     return p, world, people, d["world"]["objects"], s, providers
 
 
@@ -509,9 +711,11 @@ async def generate(wid, sid):
         while True:
             d = get(wid)
             s = session(d, sid)
-            instant = datetime.now(timezone.utc)
+            instant = roads.world_now(d["world"])
             narrator = s.get("narrator", False)
             ids = ["narrator"] if narrator else list(s["active"])
+            if s.get("reply_to"):
+                ids = [s["reply_to"]]
             streams[sid] = {}
             logs = {}
 
@@ -526,15 +730,22 @@ async def generate(wid, sid):
                         w = d["world"]
                         choice = await engine.narrate(
                             w,
-                            scenery.scene(w, s.get("location", ""), True, instant),
+                            town.enrich(
+                                w,
+                                scenery.scene(w, s.get("location", ""), True, instant),
+                                s.get("location", ""),
+                                True,
+                            ),
                             s["messages"],
                             providers,
                             partial,
                             log,
                         )
                     else:
-                        choice = await engine.decide(
-                            *deepcopy(inputs(d, s, i, instant)), partial, log
+                        args = deepcopy(inputs(d, s, i, instant))
+                        choice = await engine.decide(*args, partial, log)
+                        choice["selected"] = args[1]["options"].get(
+                            choice.get("travel"), ("stay", "")
                         )
                     log.update(status="complete", decision=choice)
                     return choice
@@ -557,19 +768,58 @@ async def generate(wid, sid):
                     extra[f"worlds/{wid}/model-logs/{lid}.json"] = log
                 save(d, extra)
             if not all(choices):
+                if s.get("room"):
+                    s["active"] = []
+                if s.get("ambient") or s.get("reply_to"):
+                    end(s)
                 s["error"] = (
                     "Generation failed. No replies committed. See administrator model logs."
                 )
                 save(d)
                 return
+            if s["status"] != "open":
+                return
+            roads.tick(d["world"])
+            before = len(s["messages"])
             for key, choice in zip(ids, choices):
                 if narrator:
                     message(
                         s, dict(id="narrator", name="World narrator"), choice["speech"]
                     )
                     continue
+                op, target = choice["selected"]
+                p = d["npcs"][key]
+                if op == "private":
+                    s["public"] = False
+                    s.pop("witnesses", None)
+                    if (
+                        target in occupied(d)
+                        or d["npcs"][target]["location"] != p["location"]
+                    ):
+                        s["error"] = "Private conversation partner no longer available"
+                        continue
+                    s["active"].append(target)
+                    s["npcs"].append(target)
+                    s.update(ambient=False, reply_to=target, max_rounds=2)
+                if op in ("depart", "move"):
+                    try:
+                        if op == "depart":
+                            roads.depart(d["world"], target, p, "npc")
+                        else:
+                            appt = roads.appointment(d["world"], p)
+                            require(
+                                not appt or not appt["mandatory"],
+                                "Mandatory appointment",
+                            )
+                            roads.move(d["world"], p, target)
+                            choice["leave"] = True
+                    except HTTPException as error:
+                        message(
+                            s, dict(id="system", name="Travel"), action=error.detail
+                        )
                 apply(d, s, key, choice)
                 d["npcs"][key]["revision"] = uid()
+            town.record(d, s, before)
             for key, choice in zip(ids, choices):
                 if not narrator and choice["leave"]:
                     s["active"].remove(key)
@@ -583,11 +833,17 @@ async def generate(wid, sid):
             s["round"] += 1
             s["updated"] = now()
             streams[sid] = {}
-            if (not narrator and len(s["active"]) < (1 if s["user"] else 2)) or (
-                s["max_rounds"] and s["round"] >= s["max_rounds"]
-            ):
+            if (
+                not narrator
+                and not s.get("room")
+                and len(s["active"]) + len(s["players"]) < 2
+            ) or (s["max_rounds"] and s["round"] >= s["max_rounds"]):
                 end(s)
+            if s.get("room"):
+                s["active"] = []
             save(d)
+            if s.get("reply_to") and s["status"] == "open" and s["round"] == 1:
+                continue
             if sid not in automatic or s["status"] == "ended":
                 return
             await asyncio.sleep(0.5)
@@ -595,6 +851,10 @@ async def generate(wid, sid):
                 return
     except Exception:
         logging.exception("Generation failed")
+        if s.get("room"):
+            s["active"] = []
+        if s.get("ambient") or s.get("reply_to"):
+            end(s)
         s["error"] = "Round interrupted. Check server logs."
         save(d)
     finally:
@@ -623,6 +883,10 @@ def stop(d, s, op):
     automatic.discard(sid)
     if op != "pause" and sid in tasks:
         tasks[sid].cancel()
+        if s.get("room"):
+            s["active"] = []
+        if s.get("ambient") or s.get("reply_to"):
+            end(s)
     if op == "end":
         end(s)
     save(d)
@@ -647,6 +911,14 @@ async def control(wid: str, sid: str, op: str, req: Request):
 async def interact(wid: str, sid: str, op: str, b: dict):
     d = get(wid)
     s = authorize(d, sid, b.get("username"))
+    u = player(d, b)
+    require(town.allowed(s, u, True), "Not present", 403)
+    if s.get("public"):
+        require(
+            op == "messages" and s.get("room"), "Use the public chat to speak here", 403
+        )
+    elif op == "trade":
+        require(len(s["players"]) == 1, "Trade privately with NPCs")
     if op == "trade":
         require(not s.get("narrator"), "The narrator cannot trade")
         rid = text(b.get("request_id"), 160, True)
@@ -661,7 +933,9 @@ async def interact(wid: str, sid: str, op: str, b: dict):
     if op == "messages":
         speech, action = text(b.get("speech", "")), text(b.get("action", ""))
         require(speech or action, "Say or do something")
-        message(s, d["users"][s["user"]], speech, action)
+        town.room_round(d, s, u)
+        message(s, u, speech, action)
+        town.record(d, s, len(s["messages"]) - 1)
     elif op == "trade":
         result = trade(d, s, s["user"], b)
         result["request_id"] = rid
@@ -669,6 +943,8 @@ async def interact(wid: str, sid: str, op: str, b: dict):
     else:
         require(False, "Unknown operation", 404)
     save(d)
-    if op == "messages" or b["operation"] in ("offer", "counter"):
+    if (s["active"] or s.get("narrator")) and (
+        op == "messages" or b["operation"] in ("offer", "counter")
+    ):
         launch(wid, s)
     return result

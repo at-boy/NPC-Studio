@@ -6,5 +6,7 @@
 !domain.py
 !engine.py
 !scenery.py
+!roads.py
+!community.py
 !web/
 !web/**
