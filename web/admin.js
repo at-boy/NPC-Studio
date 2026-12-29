@@ -4,13 +4,14 @@ const studio=$("#studio"), page=$("#page"), modal=$("#modal"), alertBox=$("#aler
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const when=t=>t?new Date(t).toLocaleString():"";
 const prefix="/api/v1/";
-let data, worlds, wid="default", tab=location.hash==="#activity"?"Activity":"Characters", timer, serial=0, selected="", working=false;
+let data, worlds, wid="default", tab=location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters", timer, serial=0, selected="", working=false;
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
  Homes:"M2 11l10-9 10 9M5 9v12h14V9M9 21v-8h6v8",
  Items:"M3 9h18v12H3zM3 9V4h18v5M9 9v3h6V9",
  Activity:"M2 12h5l3-9 4 18 3-9h5",
+ Chats:"M3 4h14v10H9l-5 4v-4H3zM18 9h3v10h-2v3l-5-3h-4v-3",
  Sessions:"M3 4h18v13H9l-6 4zM7 9h10m-10 4h5",
  Users:"M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21a7 7 0 0 1 14 0M16 4q6 4 0 8m2 3q4 2 4 6",
  Objects:"M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10",
@@ -50,7 +51,7 @@ function signedOut(){
   draft=null;
   data=null;
   selected="";
-  tab=location.hash==="#activity"?"Activity":"Characters";
+  tab=location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters";
 }
 async function request(path,body){
   const res=await fetch(path,{cache:"no-store",...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
@@ -78,6 +79,7 @@ async function load(poll=false){
   data=snapshot;
   if(poll){
     if(tab==="Sessions"&&selected&&!modal.open)showSession();
+    if(tab==="Chats"&&!modal.open&&$("#chat-history"))$("#chat-history").refresh();
     if(tab==="Model logs"&&!modal.open&&$("#log-summary"))$("#log-summary").refresh();
     if(tab==="Activity"&&!modal.open&&$("#timeline")){
       const clock=$("#world-clock");
@@ -526,6 +528,8 @@ function render(){
     }
   }else if(tab==="Activity"){
     activity(body);
+  }else if(tab==="Chats"){
+    showChats(body);
   }else if(tab==="Sessions"){
     if(selected)return showSession();
     body.innerHTML=field("filter","Find by participant or location","","search");
@@ -669,6 +673,99 @@ function modelMetrics(m){
       <h3>${name}</h3>${rows.map(([key,value])=>`<div class="row"><small>${key}</small><strong>${esc(value)}</strong></div>`).join("")}
     </section>`).join("")}</div>`;
 }
+function chatRoster(s){
+  if(s.narrator||s.ambient||!s.messages?.length)return [];
+  // In public rooms membership changes. Bystanders are not chat partners.
+  const ids=new Set(s.room?[]:[...(s.npcs||[]),...(s.players||[])]);
+  for(const m of s.messages){
+    if(m.sender&&m.sender!=="system"&&m.sender!=="narrator")ids.add(m.sender);
+  }
+  return ids.size>=2?[...ids]:[];
+}
+function chatMatches(row,chosen,kind,query){
+  if(!chosen.every(id=>row.ids.includes(id)))return false;
+  if(kind==="pair"&&row.ids.length!==2||kind==="group"&&row.ids.length<3)return false;
+  if(kind==="public"&&!row.s.public||kind==="private"&&row.s.public)return false;
+  return !query||[row.names,row.s.location_name,row.s.topic,...row.s.messages.flatMap(m=>[m.name,m.speech,m.action])]
+    .some(t=>t?.toLowerCase().includes(query));
+}
+
+function showChats(body){
+  const clock=new Intl.DateTimeFormat("en-GB",{timeZone:data.world.timezone||"UTC",
+    dateStyle:"medium",timeStyle:"short",hour12:false});
+  const at=t=>t?clock.format(new Date(t)):"";
+  body.innerHTML=`<section class="card stack" id="chat-filters">
+    <div class="grid">
+      ${field("chatQuery","Search messages, people or places","","search")}
+      <label>Show<select id="chat-kind"><option value="">All chats</option><option value="pair">One-to-one</option><option value="group">Groups</option><option value="private">Private</option><option value="public">Public</option></select></label>
+    </div>
+    <div class="row"><strong>Include everyone selected</strong><button type="button" id="chat-clear">Clear filters</button></div>
+    <div class="inline" id="chat-people"></div>
+  </section>
+  <div class="row"><strong id="chat-count"></strong><small>World time · ${esc(data.world.timezone||"UTC")}</small>
+    <button id="chat-new" type="button" hidden>Show latest chats</button></div>
+  <div id="chat-history" class="stack"></div><button id="chat-more" type="button">Older chats</button>`;
+  const filters=$("#chat-filters"),query=$("[name=chatQuery]"),kind=$("#chat-kind");
+  const history=$("#chat-history"),more=$("#chat-more"),latest=$("#chat-new");
+  let limit=30,signature="",roster="";
+  function update(poll=false){
+    const chosen=[...filters.querySelectorAll("input:checked")].map(el=>el.value);
+    const people=[...data.npcs,...data.users];
+    const currentRoster=JSON.stringify(people.map(p=>[p.id,p.name]));
+    if(currentRoster!==roster){
+      roster=currentRoster;
+      $("#chat-people").innerHTML=people.map(p=>`<label class="inline"><input type="checkbox" value="${esc(p.id)}" ${chosen.includes(p.id)?"checked":""}>${esc(p.name)}</label>`).join("");
+    }
+    const search=query.value.trim().toLowerCase();
+    const rows=[];
+    for(const s of data.sessions.slice().reverse()){
+      const ids=chatRoster(s);
+      if(!ids.length)continue;
+      const names=ids.map(passport).join(" · ");
+      const row={s,ids,names};
+      if(chatMatches(row,chosen,kind.value,search))rows.push(row);
+    }
+    rows.sort((a,b)=>Date.parse(b.s.updated)-Date.parse(a.s.updated));
+    const visible=rows.slice(0,limit);
+    const current=JSON.stringify([roster,rows.length,visible.map(({s})=>[s.id,s.status,s.messages.length,s.updated,s.messages.at(-1)?.action])]);
+    if(poll&&signature===current)return;
+    if(poll&&(history.querySelector("details[open]")||history.getBoundingClientRect().top<0)){
+      latest.hidden=false;return;
+    }
+    const opened=new Set([...history.querySelectorAll("details[open]")].map(el=>el.dataset.chat));
+    signature=current;
+    latest.hidden=true;
+    $("#chat-count").textContent=rows.length+(rows.length===1?" conversation":" conversations");
+    history.innerHTML=visible.map(({s,names})=>{
+      const first=s.messages.find(m=>m.speech)?.speech||s.messages[0].action||"";
+      return `<details data-chat="${esc(s.id)}" ${opened.has(s.id)?"open":""}>
+        <summary><span>${esc(names)}</span>
+          <small>${s.public?"Public":"Private"} · ${esc(s.location_name||data.world.name)} · ${esc(at(s.created))} · ${s.messages.length} ${s.messages.length===1?"entry":"entries"}${s.status==="open"?" · Open":""}</small>
+          <span class="chat-preview">${esc(first.slice(0,160))}${first.length>160?"…":""}</span>
+        </summary>
+        <div class="stack">
+          ${s.topic?`<p>${esc(s.topic)}</p>`:""}
+          ${s.messages.map(m=>`<article class="chat-line">
+            <div class="row"><strong>${esc(m.name||passport(m.sender))}</strong><small>${esc(at(m.time))}</small></div>
+            ${m.speech?`<p>${esc(m.speech)}</p>`:""}
+            ${m.action?`<p class="hint"><em>${esc(m.action)}</em></p>`:""}
+          </article>`).join("")}
+          ${s.error?empty(s.error):""}
+        </div></details>`;
+    }).join("")||empty("No conversations match. Try a different selection or clear the filters.");
+    more.hidden=rows.length<=limit;
+  }
+  filters.oninput=()=>{limit=30;update()};
+  $("#chat-clear").onclick=()=>{
+    filters.querySelectorAll("input:checked").forEach(i=>i.checked=false);
+    query.value=kind.value="";limit=30;update();
+  };
+  latest.onclick=()=>update();
+  more.onclick=()=>{limit+=30;update()};
+  history.refresh=()=>update(true);
+  update();
+}
+
 function sessionName(s){
   const names=s.player_names||s.players?.map(passport)||[];
   return [s.public?"Public":"Private",names.join(", ")||s.username,s.narrator?"Narrator":"",...s.npcs.map(passport),s.location_name||data.world.name].filter(Boolean).join(" · ");
@@ -912,8 +1009,8 @@ async function command(cmd,id){
     case "remove-routes":case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
     case "tab":
       if(!canLeave())return;
-      if(id==="Activity"||location.hash==="#activity")
-        history.replaceState(null,"",location.pathname+location.search+(id==="Activity"?"#activity":""));
+      if(["Activity","Chats"].includes(id)||["#activity","#chats"].includes(location.hash))
+        history.replaceState(null,"",location.pathname+location.search+(id==="Chats"?"#chats":id==="Activity"?"#activity":""));
       tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
@@ -1088,7 +1185,7 @@ $("#logout").onclick=()=>guard(async()=>{
 let polling=false;
 setInterval(async()=>{
   if(polling||working||studio.hidden||modal.open||document.hidden)return;
-  if(tab!=="Activity"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
+  if(tab!=="Activity"&&tab!=="Chats"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
   polling=true;
   try{await load(true)}catch(err){toast(err.message,true)}finally{polling=false}
 },1800);
