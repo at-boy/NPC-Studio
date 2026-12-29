@@ -513,8 +513,8 @@ function render(){
     body.innerHTML=`<div class="cards">${data.npcs.map(n=>`<article class="card stack">
       <div class="row"><img alt="" src="${esc(n.portrait||"/static/portraits/1.svg")}"><span class="tag ${n.busy?"busy":""}">${n.status==="draft"?"Draft":n.busy?"Busy":"Released"}</span></div>
       <div><h2>${esc(n.name)}</h2><p class="hint">${esc(n.description)}</p></div>
-      <small>${esc(where(n.location))} · ${n.schedule?.length||0} appointments</small>
-      <small>${n.memories.length} memories · ${Object.keys(n.relationships).length} relationships</small>
+      <small>${esc(where(n.location))}</small>
+      ${characterLinks(n)}
       <div class="inline">${button("Edit character","npc",n.id)}${homeButton(n)}${n.status==="draft"?"":button("Move","move",n.id)+button("Condition","condition",n.id)}</div>
       <small>${n.status==="draft"?"Approve a home to release this character.":esc(conditionLine(n))}</small></article>`).join("")||empty("Create a character to begin your world.")}</div>`;
   }else if(tab==="Homes"){
@@ -916,6 +916,59 @@ function inventory(inv={},id){
   return (data.objects.filter(o=>inv[o.id]||(!o.unique&&o.portable!==false)).map(o=>field("item-"+o.id,esc(o.name),inv[o.id]||0,"number","min=0 step=1 required")).join("")||empty("Define stackable object types in Objects."))+
     (id?details("Individual items",possessions("person:"+id)):"");
 }
+function characterLinks(n){
+  const count=(label,value,cmd)=>`<button type="button" data-cmd="${cmd}" data-id="${esc(n.id)}" aria-label="${esc(n.name)} · ${label} · ${value}"><strong>${value}</strong>${label}</button>`;
+  return `<div class="character-links">
+    ${count("Appointments",n.schedule?.length||0,"appointments")}
+    ${count("Memories",n.memories?.length||0,"memories")}
+    ${count("Relationships",Object.keys(n.relationships||{}).length,"relationships")}
+  </div>`;
+}
+function characterDetails(n,section){
+  const zone=data.world.timezone||"UTC";
+  const at=t=>t?new Date(t).toLocaleString(undefined,{timeZone:zone,dateStyle:"medium",timeStyle:"short"}):"";
+  const note=text=>`<p class="record-note">${esc(text)}</p>`;
+  const group=ids=>(ids||[]).map(passport).join(", ");
+  const card=(title,body)=>`<article class="card stack"><strong>${esc(title)}</strong>${body}</article>`;
+  let content;
+  if(section==="appointments"){
+    content=(n.schedule||[]).slice().sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).map(a=>{
+      const duration=[Math.floor(a.minutes/60)?Math.floor(a.minutes/60)+" h":"",a.minutes%60?a.minutes%60+" min":""].filter(Boolean).join(" ");
+      return card(eventPlace(a.location),`<div class="row"><span>${esc(a.date||"Daily")} · ${esc(a.time)} · ${esc(duration)}</span>
+        <span class="tag ${a.mandatory?"busy":""}">${a.mandatory?"Mandatory":"Flexible"}</span></div>`);
+    }).join("")||empty("No appointments scheduled.");
+  }else if(section==="memories"){
+    const logs=new Set(data.logs.map(l=>l.id));
+    const memory=m=>card([at(m.time),m.kind||"Unverified",m.source,m.person&&passport(m.person)].filter(Boolean).join(" · "),
+      note(m.text)+(m.participants?.length?`<small>Participants · ${esc(group(m.participants))}</small>`:"")+
+      (logs.has(m.source_log)?button("Memory decision","log",m.source_log):""));
+    const important=Object.entries(n.important||{}).flatMap(([id,notes])=>notes.map(t=>card(passport(id),note(t))));
+    const collections=[
+      ["Foundational",n.foundational?[note(n.foundational)]:[]],
+      ["Permanent · admin only",(n.permanent||[]).map(note)],
+      ["Important memories",important],
+      ["Archive",(n.archive||[]).slice().reverse().map(memory)]
+    ];
+    content=`<small>The card counts acquired memories. ${n.private?"Recall is restricted to the same participants.":""}</small>`+
+      collections.filter(([,items])=>items.length).map(([label,items])=>details(label+" · "+items.length,items.join(""))).join("")+
+      `<h3>Acquired · ${n.memories.length}</h3>`+
+      (n.memories.slice().reverse().map(memory).join("")||empty("No acquired memories yet."));
+  }else{
+    content=Object.entries(n.relationships||{}).map(([id,text])=>{
+      const person=npcById(id)?"NPC":data.users.some(u=>u.id===id)?"Player":"Former participant";
+      const contact=n.contacts?.[id];
+      const references=n.relationship_groups?.[id];
+      const raw=/^[a-f0-9]{24}(:[a-f0-9]{24})*$/.test(text);
+      return card(passport(id)+" · "+person,
+        (raw?"<small>No relationship description was saved.</small>"+details("Stored identifiers",note(text)):note(text))+
+        (contact?`<small>Last contact · ${esc(at(contact))}</small>`:"")+
+        (references?.length?`<small>Recorded with · ${esc(group(references))}</small>`:"")+
+        (n.important?.[id]?.length?details("Important memories",n.important[id].map(note).join("")):""));
+    }).join("")||empty("No relationships recorded.");
+  }
+  popup(n.name+" · "+section[0].toUpperCase()+section.slice(1),`<div class="stack"><small>World time · ${esc(zone)}</small>${content}</div>`);
+}
+
 function npcEditor(n={}){
   const people=[...data.npcs.filter(p=>p.id!==n.id),...data.users];
   const relations=people.map(o=>field("rel-"+o.id,esc(o.name)+(data.users.includes(o)?" · User":" · NPC"),n.relationships?.[o.id])).join("");
@@ -1014,6 +1067,7 @@ async function command(cmd,id){
       tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
+    case "appointments":case "memories":case "relationships":return characterDetails(npcById(id),cmd);
     case "npc":return npcEditor(data.npcs.find(n=>n.id===id));
     case "suggestion":{
       const o=npcById(id).item_proposal;
