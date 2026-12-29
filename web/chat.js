@@ -220,14 +220,14 @@ function runAction(label,body,text){
     error(Error("This action changed. Check the current options."));return;
   }
   const item=object(body.id);
-  if(body.op==="give"&&!confirm(label+"? You will transfer ownership."))return;
+  if(["give","give_stack"].includes(body.op)&&!confirm(label+"? You will transfer ownership."))return;
   if(body.op==="use"&&item?.consumable&&!confirm("Consume "+caption(item)+"?"))return;
   const previous=panel;
   if(panel)panel.result=null;
   post("/interact",text===undefined?body:{...body,text},result=>{
     if(panel!==previous)return;
     panel.result=result;panel.editor=null;
-    if(["give","deposit","withdraw"].includes(body.op))panel.id="";
+    if(["give","give_stack","deposit","withdraw"].includes(body.op))panel.id="";
     if(body.op==="deposit")panel.tab="place";
     if(body.op==="withdraw")panel.tab="bag";
     delete painted.goods;
@@ -544,6 +544,8 @@ function drawRoster(){
   $("begin").disabled=!chosen.size||!data.user;
 }
 function render(){
+  $("journal").disabled=!data.user;
+  $("journal").textContent="My quests"+(data.user?" · "+(data.quests||[]).filter(q=>["active","offered"].includes(q.status)).length:"");
   const s=active();
   drawSurroundings();
   drawScene(s);
@@ -681,3 +683,11 @@ async function init(){
   }catch(e){error(e);setTimeout(init,4000)}
 }
 init();
+
+$("journal").onclick=()=>{
+  drawer(false);
+  const close=()=>$("modal").close();
+  const offer=button("+ Offer quest",()=>showModal("Offer quest",
+    QuestBook.editor(data.quest_options,false,b=>post("/quests",b,close))));
+  showModal("My quests",offer,QuestBook.journal(data,(id,action)=>post("/quests/"+id+"/"+action,{},close)));
+};

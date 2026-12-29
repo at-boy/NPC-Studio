@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NPC Studio · Conversations</title>
 <link rel="stylesheet" href="/static/chat.css">
+<link rel="stylesheet" href="/static/quests.css">
+<script defer src="/static/quests.js"></script>
 <script defer src="/static/chat.js"></script>
 </head>
 <body>
@@ -15,6 +17,7 @@
   <div class="label">Conversations</div>
   <section id="history"></section>
   <footer>
+    <button id="journal" disabled>My quests</button>
     <button id="pack" data-icon="pack" disabled>My inventory</button>
     <a href="/admin" data-icon="gear">Administration</a>
     <button id="identity" data-icon="user">Choose username</button>

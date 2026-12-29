@@ -1,0 +1,96 @@
+"use strict";
+const QuestBook=(()=>{
+  function node(tag,text="",cls=""){
+    const e=document.createElement(tag);e.className=cls;e.textContent=text;return e;
+  }
+  function button(label,fn){
+    const b=node("button",label);b.type="button";b.onclick=fn;return b;
+  }
+  function name(list,id){return list.find(x=>x.id===id)?.name??id}
+  function stepLabel(s,o){
+    const who=name(o.people,s.target);
+    const item=(s.quantity||1)+" × "+name(o.items,s.item);
+    switch(s.kind){
+      case "obtain":return "Obtain "+item;
+      case "meet":return "Meet "+who;
+      case "visit":return "Visit "+name(o.places,s.target);
+      case "message":return "Tell "+who+" “"+s.message+"”";
+      case "deliver":return "Deliver "+item+" to "+(s.target.startsWith("place:")?
+        name(o.places,s.target.slice(6)):who)+(s.delivered?" · "+s.delivered+" delivered":"");
+    }
+  }
+  function journal(data,respond){
+    const root=node("div","","questbook"),o=data.quest_options;
+    if(!data.quests.length)root.append(node("p","No quests yet. Offer the first one."));
+    for(const q of [...data.quests].reverse()){
+      const card=node("article","","card");
+      card.append(node("small",name(o.people,q.issuer)+" → "+name(o.people,q.assignee)),
+        node("h3",q.title),node("strong",q.status+" · "+q.index+" / "+q.steps.length));
+      for(const alert of q.alerts||[])card.append(node("p","⚠ "+alert,"quest-warning"));
+      const list=node("ol");
+      q.steps.forEach((s,i)=>{
+        const li=node("li",(i<q.index?"✓ ":i===q.index&&q.status==="active"?"Next · ":"")+stepLabel(s,o));
+        if(i===q.index&&q.status==="active")li.className="quest-next";
+        list.append(li);
+      });
+      const history=node("details");
+      history.append(node("summary","History · "+q.history.length));
+      for(const h of q.history)history.append(node("p",new Date(h.time).toLocaleString(undefined,
+        {timeZone:data.world.timezone})+" · "+h.text));
+      card.append(list,history);
+      if(respond&&q.assignee===data.user.id){
+        for(const a of q.status==="offered"?["Accept","Decline"]:q.status==="active"?["Abandon"]:[])
+          card.append(button(a,()=>respond(q.id,a.toLowerCase())));
+      }
+      root.append(card);
+    }
+    return root;
+  }
+  function editor(o,admin,submit){
+    const box=node("div","","questbook"),steps=node("div");
+    function field(parent,label,choices){
+      const wrap=node("label",label),el=node(choices?"select":"input");
+      if(choices)for(const x of choices)el.append(new Option(x.name,x.id));
+      wrap.append(el);parent.append(wrap);return el;
+    }
+    function reference(parent,label,choices){
+      const select=field(parent,label,choices);
+      if(!admin)return ()=>select.value;
+      select.append(new Option("Enter a missing reference…","@missing"));
+      const custom=field(parent,"Missing name or ID");
+      custom.parentNode.hidden=true;
+      select.onchange=()=>custom.parentNode.hidden=select.value!=="@missing";
+      return ()=>select.value==="@missing"?custom.value.trim():select.value;
+    }
+    const title=field(box,"Quest title"),assignee=field(box,"Offer to",o.people);
+    title.maxLength=160;
+    function append(){
+      if(steps.children.length>=24)return;
+      const row=node("section","","card"),args=node("div");
+      const kind=field(row,"Step",["meet","visit","obtain","deliver","message"].map(id=>({id,name:id[0].toUpperCase()+id.slice(1)})));
+      row.append(args,button("Remove step",()=>row.remove()));steps.append(row);
+      kind.onchange=()=>{
+        args.replaceChildren();
+        const k=kind.value,read={};
+        if(k==="deliver"||k==="obtain"){
+          read.item=reference(args,"Item type or specific copy",o.items);
+          const n=field(args,"Quantity");n.type="number";n.min=1;n.value=1;read.quantity=()=>Number(n.value);
+        }
+        if(k!=="obtain"){
+          const places=o.places.map(x=>({id:"place:"+x.id,name:"Place · "+x.name}));
+          read.target=reference(args,k==="visit"?"Location":"Recipient or destination",
+            k==="visit"?o.places:k==="deliver"?[...o.people,...places]:o.people);
+        }
+        if(k==="message"){
+          const msg=field(args,"Exact words to deliver");msg.maxLength=500;read.message=()=>msg.value.trim();
+        }
+        row.valueOfStep=()=>({kind:k,...Object.fromEntries(Object.entries(read).map(([key,f])=>[key,f()]))});
+      };
+      kind.onchange();
+    }
+    box.append(steps,button("+ Add step",append),button("Offer quest",()=>submit({
+      title:title.value.trim(),assignee:assignee.value,steps:[...steps.children].map(r=>r.valueOfStep())})));
+    append();return box;
+  }
+  return {journal,editor,stepLabel};
+})();

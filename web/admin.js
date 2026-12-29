@@ -4,10 +4,11 @@ const studio=$("#studio"), page=$("#page"), modal=$("#modal"), alertBox=$("#aler
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const when=t=>t?new Date(t).toLocaleString():"";
 const prefix="/api/v1/";
-let data, worlds, wid="default", tab=location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters", timer, serial=0, selected="", working=false;
+let data, worlds, wid="default", tab=location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters", timer, serial=0, selected="", working=false;
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
+ Quests:"M5 3h14v18H5zM8 9l2 2 5-5M8 16h8",
  Homes:"M2 11l10-9 10 9M5 9v12h14V9M9 21v-8h6v8",
  Items:"M3 9h18v12H3zM3 9V4h18v5M9 9v3h6V9",
  Activity:"M2 12h5l3-9 4 18 3-9h5",
@@ -51,7 +52,7 @@ function signedOut(){
   draft=null;
   data=null;
   selected="";
-  tab=location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters";
+  tab=location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters";
 }
 async function request(path,body){
   const res=await fetch(path,{cache:"no-store",...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
@@ -78,6 +79,7 @@ async function load(poll=false){
   worlds=list;
   data=snapshot;
   if(poll){
+    if(tab==="Quests"&&!modal.open&&!$("#body").contains(document.activeElement)&&!$("#body details[open]"))render();
     if(tab==="Sessions"&&selected&&!modal.open)showSession();
     if(tab==="Chats"&&!modal.open&&$("#chat-history"))$("#chat-history").refresh();
     if(tab==="Model logs"&&!modal.open&&$("#log-summary"))$("#log-summary").refresh();
@@ -501,6 +503,7 @@ function applyLore(kind,body){
 }
 function render(){
   const titles={
+    Quests:!data.trial_mode||data.grant_enabled?button("+ New quest","quest","","primary"):"",
     Characters:button("+ New character","npc","","primary"),
     Sessions:button("+ NPC conversation","start","","primary"),
     Items:button("+ Place item","placeItem","","primary"),
@@ -517,6 +520,8 @@ function render(){
       ${characterLinks(n)}
       <div class="inline">${button("Edit character","npc",n.id)}${homeButton(n)}${n.status==="draft"?"":button("Move","move",n.id)+button("Condition","condition",n.id)}</div>
       <small>${n.status==="draft"?"Approve a home to release this character.":esc(conditionLine(n))}</small></article>`).join("")||empty("Create a character to begin your world.")}</div>`;
+  }else if(tab==="Quests"){
+    body.append(QuestBook.journal(data));
   }else if(tab==="Homes"){
     body.innerHTML=data.npcs.slice().sort((a,b)=>Number(!!b.proposal)-Number(!!a.proposal)).map(n=>`
       <article class="card row"><div><h3>${esc(n.name)}</h3><small>${esc(n.home?where(n.home):n.proposal?"Awaiting approval · "+n.proposal.name:n.status==="draft"?"Draft · Needs a home":"Released · No home")}</small></div>${homeButton(n)}</article>`).join("")||empty("Create a character first.");
@@ -835,6 +840,13 @@ function itemCard(i,nested=false){
     ${o.container?details("Contents · "+contents.length,contents.map(c=>nested?itemCard(c,true):esc(itemLabel(c))).join("<br>")||"Empty"):""}</article>`;
 }
 const possessions=holder=>itemList().filter(i=>i.holder===holder).map(i=>itemCard(i,true)).join("")||empty("No individual items.");
+function uniquePlace(){
+  return '<label>Initial placement · unique objects only<select name="initial">'+
+    data.quest_options.places.map(p=>option("place:"+p.id,p.name)).join("")+
+    data.quest_options.people.map(p=>option("person:"+p.id,p.name)).join("")+
+    itemList().filter(i=>itemType(i).container).map(i=>option("item:"+i.id,itemLabel(i))).join("")+
+    '</select></label><small>Unique creates one permanent, non-consumable copy here.</small>';
+}
 function itemEditor(){
   if(!data.objects.length)throw Error("Define an object type under Objects first.");
   const people=[...data.npcs,...data.users];
@@ -1098,6 +1110,12 @@ function npcEditor(n={}){
 }
 async function command(cmd,id){
   switch(cmd){
+    case "quest":
+      popup("New quest","");
+      modal.append(QuestBook.editor(data.quest_options,true,b=>guard(async()=>{
+        await request(base()+"quests",b);modal.close();await load();
+      })));
+      return;
     case "placeItem":return itemEditor();
     case "home":return homeEditor(npcById(id));
     case "regenerate":case "description":case "items":
@@ -1129,8 +1147,8 @@ async function command(cmd,id){
     case "remove-routes":case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
     case "tab":
       if(!canLeave())return;
-      if(["Activity","Chats"].includes(id)||["#activity","#chats"].includes(location.hash))
-        history.replaceState(null,"",location.pathname+location.search+(id==="Chats"?"#chats":id==="Activity"?"#activity":""));
+      if(["Activity","Chats","Quests"].includes(id)||["#activity","#chats","#quests"].includes(location.hash))
+        history.replaceState(null,"",location.pathname+location.search+(id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Activity"?"#activity":""));
       tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
@@ -1146,7 +1164,7 @@ async function command(cmd,id){
     case "npc":return npcEditor(data.npcs.find(n=>n.id===id));
     case "suggestion":{
       const o=npcById(id).item_proposal;
-      return popup("Suggested object",nameField(o.name)+field("description","Public description",o.description,"area")+attributes({})+"<small>Approval adds a type to Objects. Place individual copies under Items.</small>"+button("Reject suggestion","discard",id),"approve-item",id,"Approve type");
+      return popup("Suggested object",nameField(o.name)+field("description","Public description",o.description,"area")+attributes({})+uniquePlace()+button("Reject suggestion","discard",id),"approve-item",id,"Approve type");
     }
     case "discard":{
       await request(base()+"reject-item",{id,proposal_id:npcById(id).item_proposal.id});
@@ -1154,7 +1172,7 @@ async function command(cmd,id){
     }
     case "object":{
       const o=data.objects.find(o=>o.id===id)||{};
-      return popup(id?"Edit object":"New object",nameField(o.name)+field("description","Description · optional",o.description,"area")+attributes(o),"objects",id);
+      return popup(id?"Edit object":"New object",nameField(o.name)+field("description","Description · optional",o.description,"area")+attributes(o)+(id?"":uniquePlace()),"objects",id);
     }
     case "grant":{
       const person=data.users.find(u=>u.id===id);
@@ -1242,6 +1260,8 @@ async function save(form){
   if(kind==="approve-item")body.proposal_id=npcById(body.id).item_proposal.id;
   if(kind==="objects"||kind==="approve-item"){
     for(const k of Object.keys(flags))body[k]=fd.has(k);
+    if(body.unique&&body.initial)body.placement={holder:body.initial};
+    delete body.initial;
     body.comfort=Number(body.comfort);
   }
   if(kind==="grant"){
@@ -1340,7 +1360,7 @@ $("#logout").onclick=()=>guard(async()=>{
 let polling=false;
 setInterval(async()=>{
   if(polling||working||studio.hidden||modal.open||document.hidden)return;
-  if(tab!=="Activity"&&tab!=="Chats"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
+  if(tab!=="Quests"&&tab!=="Activity"&&tab!=="Chats"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
   polling=true;
   try{await load(true)}catch(err){toast(err.message,true)}finally{polling=false}
 },1800);
