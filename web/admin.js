@@ -8,6 +8,7 @@ let data, worlds, wid="default", tab="Characters", timer, serial=0, selected="",
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
+ Activity:"M2 12h5l3-9 4 18 3-9h5",
  Sessions:"M3 4h18v13H9l-6 4zM7 9h10m-10 4h5",
  Users:"M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21a7 7 0 0 1 14 0M16 4q6 4 0 8m2 3q4 2 4 6",
  Objects:"M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10",
@@ -98,11 +99,116 @@ function canLeave(){
 window.addEventListener("beforeunload",e=>{
   if(dirty){e.preventDefault();e.returnValue=true}
 });
-function locationSelect(locations,value="",fallback="No specific location"){
-  return `<label>Location<select name="location">${option("",fallback,value)}${locations.map(l=>option(l.id,l.name,value)).join("")}</select></label>`;
+function ancestry(locations,id){
+  const chain=[], byId=new Map(locations.map(p=>[p.id,p]));
+  let place=byId.get(id);
+  while(place&&!chain.includes(place)){
+    chain.unshift(place);
+    place=byId.get(place.parent);
+  }
+  return chain;
+}
+function placeName(locations,id){
+  return ancestry(locations,id).map(p=>p.name).join(" › ");
+}
+function ordered(locations){
+  return locations.slice().sort((a,b)=>placeName(locations,a.id).localeCompare(placeName(locations,b.id)));
+}
+function locationSelect(locations,value="",fallback="No specific location",key="location",label="Location",exclude=""){
+  const choices=ordered(locations).filter(p=>!exclude||!ancestry(locations,p.id).some(a=>a.id===exclude));
+  return `<label>${label}<select name="${key}" ${fallback?"":"required"}>${option("",fallback||"Select a location",value)}${choices.map(l=>option(l.id,placeName(locations,l.id),value)).join("")}</select></label>`;
+}
+function repeatRows(list,renderRow,initial=[]){
+  function append(value){
+    const row=document.createElement("div");
+    row.className="subrow stack";
+    row.innerHTML=renderRow(value)+`<button type="button" class="danger">Remove</button>`;
+    row.querySelector("button").onclick=()=>row.remove();
+    list.append(row);
+    return row;
+  }
+  for(const entry of initial)append(entry);
+  list.nextElementSibling.onclick=()=>append({}).querySelector("input,select").focus();
+}
+function rowsValue(list,body){
+  return Array.from(list.children,row=>{
+    const value={};
+    for(const input of row.querySelectorAll("input,select,textarea")){
+      value[input.name]=input.type==="checkbox"?input.checked:input.type==="number"?input.valueAsNumber:input.value.trim();
+      delete body[input.name];
+    }
+    return value;
+  });
+}
+const check=(key,label,value)=>`<label class="inline"><input name="${key}" type="checkbox" ${value?"checked":""}>${label}</label>`;
+const where=(id,w=data.world)=>id?placeName(w.locations||[],id)||"Former location":w.name||data.world.name;
+const routeLine=(r,w=data.world)=>[where(r.vehicle,w),where(r.origin,w)+" → "+where(r.destination,w)].join(" · ");
+const stamp=time=>String(time||"").replace("T"," ").slice(0,16);
+function activity(body){
+  const w=data.world;
+  const journeys=(w.journeys||[]).slice().reverse();
+  const routes=w.routes||[];
+  const travelling=j=>Date.parse(j.end)>Date.parse(data.local_time);
+  const local=value=>new Date(value).toLocaleString(undefined,{timeZone:w.timezone,dateStyle:"medium",timeStyle:"short"});
+  body.innerHTML=`
+    <section class="card stack">
+      <div class="row"><div><p class="eyebrow">World time · ${esc(w.name)}</p><h2>${esc(stamp(data.local_time))}</h2>
+      <small>${esc(w.timezone)} · ${esc(w.speed??1)}× real time</small></div>${button("Take one turn","think","","primary")}</div>
+      <p>${w.autonomous!==false?"Autonomous decisions every "+esc(w.interval??180)+" real seconds.":"Autonomous decisions paused."}
+      <small>Change the pace in World. Refresh for current departures and arrivals.</small></p>
+    </section>
+    <section class="card stack">
+      <h2>Departures</h2>
+      ${routes.map(r=>{
+        const vehicle=w.locations.find(l=>l.id===r.vehicle);
+        const underway=journeys.some(j=>j.vehicle===r.vehicle&&travelling(j));
+        const unavailable=underway?"In transit":(vehicle?.parent||"")!==r.origin?"Away from origin":"";
+        return `<article class="row lore"><div><h3>${esc(r.name)}</h3>
+          <p>${esc(routeLine(r))}</p><small>${esc(stamp(r.departure)||"Manual")} · ${esc(r.hours)} h</small></div>
+          ${unavailable?`<span class="tag busy">${unavailable}</span>`:button("Depart now","depart",r.id)}</article>`;
+      }).join("")||"<small>Define a ship or wagon and a route in World.</small>"}
+    </section>
+    <section class="card stack"><h2>Journey history</h2>
+      ${journeys.map(j=>`<article class="row lore"><div><h3>${esc(routes.find(r=>r.id===j.route)?.name||"Journey")}</h3>
+        <p>${esc(routeLine(j))}</p><small>${esc(local(j.start))} → ${esc(local(j.end))} · ${esc(passport(j.actor)||"Scheduled")}</small></div>
+        <span class="tag ${travelling(j)?"busy":""}">${travelling(j)?"In transit":"Arrived"}</span></article>`).join("")||"<small>No journeys recorded yet.</small>"}
+    </section>`;
+}
+function placement(id){
+  const p=[...data.npcs,...data.users].find(p=>p.id===id);
+  popup("Move "+p.name,locationSelect(data.world.locations,p.location,data.world.name)+
+    "<small>Administrative placement bypasses ordinary walking distances. Check open sessions before moving.</small>","move",id,"Move");
+}
+function scheduleLine(r){
+  return `${locationSelect(data.world.locations,r.location,data.world.name,"appointment")}
+    <div class="grid">${field("date","Date · blank for daily",r.date,"date")}
+    ${field("time","Start time",r.time||"09:00","time","step=60 required")}
+    ${field("minutes","Minutes",r.minutes??60,"number","min=1 max=10080 step=1 required")}</div>
+    ${check("mandatory","Mandatory attendance",r.mandatory)}`;
+}
+function routeEditor(id){
+  const r=draft.routes.find(entry=>entry.id===id)||{};
+  const vehicles=draft.locations.filter(p=>p.vehicle);
+  if(!vehicles.length)throw Error("Add a ship or wagon under Locations before creating a route.");
+  const timescale=r.hours>=24&&r.hours%24===0?24:1;
+  popup((id?"Edit":"Add")+" route",`
+    ${nameField(r.name)}
+    <label>Vehicle<select name="vehicle" required>
+    ${vehicles.map(p=>option(p.id,placeName(draft.locations,p.id),r.vehicle)).join("")}</select></label>
+    <div class="grid">${locationSelect(draft.locations,r.origin??vehicles[0].parent,data.world.name,"origin","Origin")}
+    ${locationSelect(draft.locations,r.destination,data.world.name,"destination","Destination")}</div>
+    <div class="grid">${field("hours","Duration",(r.hours??1)/timescale,"number","required min=0 step=any")}
+    <label>Unit<select name="unit">${option(1,"Hours",timescale)}${option(24,"Days",timescale)}</select></label></div>
+    ${field("departure","Scheduled departure · optional",r.departure,"datetime-local","step=60")}
+    <small>Use local world time for a single scheduled departure or leave this blank for manual departures.</small>
+    <div class="inline">${check("players","Players aboard can depart",r.players)}${check("npcs","NPCs aboard can depart",r.npcs)}</div>
+  `,"routes",id,"Apply to draft");
+  if(!id)$("dialog [name=vehicle]").onchange=e=>{
+    $("dialog [name=origin]").value=vehicles.find(p=>p.id===e.target.value).parent||"";
+  };
 }
 function worldEditor(body,w){
-  draft={locations:[...(w.locations||[])],events:[...(w.events||[])]};
+  draft={routes:[...(w.routes||[])],locations:[...(w.locations||[])],events:[...(w.events||[])]};
   const zones=Intl.supportedValuesOf?.("timeZone")||[];
   body.innerHTML=`<form class="stack" data-form="world">
     <section class="card stack">
@@ -113,8 +219,22 @@ function worldEditor(body,w){
       <div class="grid">${field("knowledge","Shared knowledge",w.knowledge,"area")}${field("rules","World rules",w.rules,"area")}</div>
     </section>
     <section class="card stack">
+      <h2>Time and activity</h2>
+      <div class="grid">
+        ${field("speed","World speed · multiple of real time",w.speed??1,"number","required min=0.1 max=1000 step=any")}
+        ${field("interval","Seconds between decisions · real time",w.interval??180,"number","required min=30 step=1")}
+      </div>
+      ${check("autonomous","Allow autonomous NPC decisions in the background",w.autonomous!==false)}
+      <small>Use Activity to take a single turn or inspect journeys.</small>
+    </section>
+    <section class="card stack">
       <div class="row"><h2>Locations</h2>${button("+ Add location","locations")}</div>
+      <small>Choose a parent to nest places. Ships and wagons can carry passengers between locations.</small>
       <div id="locations" class="stack"></div>
+    </section>
+    <section class="card stack">
+      <div class="row"><h2>Routes</h2>${button("+ Add route","routes")}</div>
+      <div id="routes" class="stack"></div>
     </section>
     <section class="card stack">
       <div class="row"><h2>Events</h2>${button("+ Add event","events")}</div>
@@ -127,12 +247,15 @@ function worldEditor(body,w){
   renderLore();
 }
 function renderLore(){
-  for(const kind of ["locations","events"]){
-    $("#"+kind).innerHTML=draft[kind].map(r=>{
-      const place=r.location?draft.locations.find(l=>l.id===r.location)?.name:"Everywhere";
+  for(const kind of ["locations","events","routes"]){
+    const rows=kind==="locations"?ordered(draft.locations):draft[kind];
+    $("#"+kind).innerHTML=rows.map(r=>{
+      const place=r.location?placeName(draft.locations,r.location):"Everywhere";
       const schedule=kind==="events"?
-        `<small>${esc(place)} · ${esc(r.date||"Daily")} · ${esc(r.time)} · ${esc(r.minutes)} min</small>`:"";
-      return `<article class="row lore"><div><h3>${esc(r.name)}</h3>${schedule}
+        `<small>${esc(place)} · ${esc(r.date||"Daily")} · ${esc(r.time)} · ${esc(r.minutes)} min</small>`:
+        kind==="routes"?`<p>${esc(routeLine(r,draft))}</p><small>${esc(stamp(r.departure)||"Manual")} · ${esc(r.hours)} h · ${r.players?"Players · ":""}${r.npcs?"NPCs · ":""}Admin</small>`:
+        `<small>${esc([r.vehicle,r.size,r.distance].filter(Boolean).join(" · "))}</small>`;
+      return `<article class="row lore"><div><h3>${esc(kind==="locations"?placeName(draft.locations,r.id):r.name)}</h3>${schedule}
         <p class="hint">${esc(r.description)}</p>${kind==="locations"?`<small>${esc(r.environment)}</small>`:""}</div>
         <div class="inline">${button("Edit",kind,r.id)}${button("Remove","remove-"+kind,r.id,"danger")}</div></article>`;
     }).join("")||`<small>No ${kind} yet.</small>`;
@@ -147,12 +270,19 @@ function editLore(kind,id){
       `<div class="grid">${field("date","Date · leave blank for daily",r.date,"date")}
       ${field("time","Start time",r.time||"12:00","time","step=60 required")}</div>`+
       field("minutes","Duration in minutes",r.minutes??60,"number","required min=1 max=10080 step=1"):
+      locationSelect(draft.locations,r.parent,data.world.name,"parent","Parent location",id)+
+      `<label>Type<select name="vehicle">${option("","Place",r.vehicle)}${option("ship","Ship",r.vehicle)}${option("wagon","Wagon",r.vehicle)}</select></label>
+      <div class="grid">${field("size","Size",r.size)}${field("distance","Distance to parent",r.distance)}</div>`+
       field("environment","Environment",r.environment,"area")),
     kind,id,"Apply to draft");
 }
 function removeLore(kind,id){
   if(kind==="locations"&&draft.events.some(e=>e.location===id)){
     throw Error("Move or remove events at this location first.");
+  }
+  if(kind==="locations"&&(draft.locations.some(p=>p.parent===id)||
+      draft.routes.some(r=>[r.origin,r.destination,r.vehicle].includes(id)))){
+    throw Error("Reassign nested locations and routes before removing this location.");
   }
   const row=draft[kind].find(r=>r.id===id);
   if(row&&confirm("Remove “"+row.name+"” from this draft?")){
@@ -164,6 +294,20 @@ function removeLore(kind,id){
 function applyLore(kind,body){
   body.name=body.name.trim();
   if(!body.name)throw Error("Enter a name.");
+  if(kind==="locations"&&!body.vehicle&&draft.routes.some(r=>r.vehicle===body.id)){
+    throw Error("Reassign this vehicle’s routes before changing it into a place.");
+  }
+  if(kind==="routes"){
+    body.hours=Number(body.hours)*Number(body.unit);
+    delete body.unit;
+    body.players=!!body.players;
+    body.npcs=!!body.npcs;
+    if(!(body.hours>0&&Number.isFinite(body.hours)))throw Error("Enter a positive duration.");
+    if(body.origin===body.destination)throw Error("Choose different endpoints.");
+    if([body.origin,body.destination].some(id=>ancestry(draft.locations,id).some(l=>l.id===body.vehicle))){
+      throw Error("A vehicle cannot travel into itself.");
+    }
+  }
   if(kind==="events")body.minutes=Number(body.minutes);
   if(body.id){
     draft[kind]=draft[kind].map(r=>r.id===body.id?{...r,...body}:r);
@@ -188,8 +332,11 @@ function render(){
     body.innerHTML=`<div class="cards">${data.npcs.map(n=>`<article class="card stack">
       <div class="row"><img alt="" src="${esc(n.portrait||"/static/portraits/1.svg")}"><span class="tag ${n.busy?"busy":""}">${n.busy?"Busy":"Available"}</span></div>
       <div><h2>${esc(n.name)}</h2><p class="hint">${esc(n.description)}</p></div>
+      <small>${esc(where(n.location))} · ${n.schedule?.length||0} appointments</small>
       <small>${n.memories.length} memories · ${Object.keys(n.relationships).length} relationships</small>
-      ${button("Edit character","npc",n.id)}</article>`).join("")||empty("Create a character to begin your world.")}</div>`;
+      <div class="inline">${button("Edit character","npc",n.id)}${button("Move","move",n.id)}</div></article>`).join("")||empty("Create a character to begin your world.")}</div>`;
+  }else if(tab==="Activity"){
+    activity(body);
   }else if(tab==="Sessions"){
     if(selected)return showSession();
     body.innerHTML=field("filter","Find by participant or location","","search");
@@ -200,8 +347,8 @@ function render(){
   }else if(tab==="Users"||tab==="Objects"){
     const users=tab==="Users";
     body.innerHTML=(users?data.users:data.objects).map(o=>`<article class="card row">
-      <div><h3>${esc(o.name)}</h3><small>${esc(users?quantities(o.inventory):o.description)}</small></div>
-      ${button(users?"Edit inventory":"Edit object",users?"inventory":"object",o.id)}</article>`).join("")||empty(users?"Users appear after entering chat.":"Create an object before assigning it to an inventory.");
+      <div><h3>${esc(o.name)}</h3><small>${esc(users?where(o.location)+" · "+quantities(o.inventory):o.description)}</small></div>
+      <div class="inline">${users?button("Move","move",o.id):""}${button(users?"Edit inventory":"Edit object",users?"inventory":"object",o.id)}</div></article>`).join("")||empty(users?"Users appear after entering chat.":"Create an object before assigning it to an inventory.");
   }else if(tab==="World"){
     worldEditor(body,data.world);
   }else if(tab==="Model logs"){
@@ -214,13 +361,16 @@ function render(){
       ${field("password","New administrator password","","password","required autocomplete=new-password")}${field("confirm","Repeat new password","","password","required autocomplete=new-password")}${submit("Change password")}</form></div>`;
   }
 }
-function sessionName(s){return [s.username,s.narrator?"Narrator":"",...s.npcs.map(passport),s.location_name].filter(Boolean).join(" · ")}
+function sessionName(s){
+  const names=s.player_names||s.players?.map(passport)||[];
+  return [s.public?"Public":"Private",names.join(", ")||s.username,s.narrator?"Narrator":"",...s.npcs.map(passport),s.location_name||data.world.name].filter(Boolean).join(" · ");
+}
 function showSession(){
   const s=data.sessions.find(o=>o.id===selected);
   if(!s){selected="";return render()}
   const controls=[button("← All sessions","back")];
   if(s.status==="open"){
-    if(!s.username&&!s.narrator){
+    if(!s.username&&!s.narrator&&!s.room&&!s.ambient){
       if(s.running)controls.push(button("Pause","pause",s.id));
       else if(!s.busy)controls.push(button("Step","step",s.id),button("Run","run",s.id,"primary"));
     }
@@ -230,7 +380,7 @@ function showSession(){
   const lines=s.messages.map(m=>`<article class="card"><strong>${esc(m.name)}</strong> · <small>${esc(when(m.time))}</small><p><em>${esc(m.action)}</em></p><p>${esc(m.speech)}</p></article>`);
   for(const [id,text] of Object.entries(s.partial||{}))lines.push(empty(passport(id)+" · Draft · "+text));
   $("#body").innerHTML=`<div class="inline">${controls.join("")}</div><h2>${esc(sessionName(s))}</h2>
-    <p>${s.running?"Running":s.busy?"Thinking…":esc(s.status)} · Round ${s.round}${s.username||s.narrator?"":" / "+s.max_rounds}${s.narrator?" · Narrated scene":" · Present NPCs · "+esc(s.active.map(passport).join(", ")||"None")}</p>
+    <p>${s.running?"Running":s.busy?"Thinking…":esc(s.status)} · Round ${s.round}${s.username||s.narrator||s.public?"":" / "+s.max_rounds}${s.narrator?" · Narrated scene":" · Present NPCs · "+esc(s.active.map(passport).join(", ")||"None")}</p>
     ${s.error?empty(s.error):""}
     ${s.offers.map(o=>empty(passport(o.sender)+" → "+passport(o.target)+" · "+quantities(o.give)+" for "+quantities(o.want)+" · "+o.status)).join("")}
     ${lines.reverse().join("")||empty("This transcript is empty.")}`;
@@ -259,6 +409,13 @@ function npcEditor(n={}){
     </select></label>
     <div class="inline card"><img id="preview" alt="Portrait preview" src="${esc(n.portrait||"/static/portraits/1.svg")}">
       <label>Or upload a portrait<input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label></div>
+    ${locationSelect(data.world.locations,n.location,data.world.name)}
+    <section class="card stack">
+      <h3>Appointments</h3>
+      <small>Use local world time. Mandatory appointments place the character automatically.</small>
+      <div class="stack" id="schedule"></div>
+      <button type="button">+ Add appointment</button>
+    </section>
     ${field("personality","Personality",n.personality,"area")}
     ${field("backstory","Backstory",n.backstory,"area")}
     ${field("goals","Goals",n.goals,"area")}
@@ -271,6 +428,7 @@ function npcEditor(n={}){
     ${details("Inventory",inventory(n.inventory))}
     ${details("Model override",provider(n.provider,true)+field("model","Model name · leave blank for default",n.model))}
   `,"npcs",n.id,"Save character");
+  repeatRows($("#schedule"),scheduleLine,n.schedule);
   $("#portrait").onchange=()=>{
     $("#file").value="";
     $("#preview").src=$("#portrait").value;
@@ -292,8 +450,18 @@ function npcEditor(n={}){
 }
 async function command(cmd,id){
   switch(cmd){
+    case "move":return placement(id);
+    case "depart":
+      if(!confirm("Start this journey now with everyone aboard?"))return;
+      await request(base()+"depart",{route:id});
+      return load();
+    case "think":
+      toast("Requesting an autonomous turn…");
+      await request(base()+"think",{});
+      return load();
+    case "routes":return routeEditor(id);
     case "locations":case "events":return editLore(cmd,id);
-    case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
+    case "remove-routes":case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
     case "tab":if(!canLeave())return;tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
@@ -306,11 +474,22 @@ async function command(cmd,id){
       const u=data.users.find(u=>u.id===id);
       return popup(u.name+" · Inventory",inventory(u.inventory),"inventory",id);
     }
-    case "start":return popup("NPC conversation",`
-      <small>Select at least two available characters. Start paused, then step through individual rounds or run automatically.</small>
-      ${data.npcs.map(n=>`<label class="inline"><input type="checkbox" name="npcs" value="${esc(n.id)}" ${n.busy?"disabled":""}>${esc(n.name)}${n.busy?" · Busy":""}</label>`).join("")}
-      ${locationSelect(data.world.locations||[])}
-      ${field("topic","Conversation topic","","area")}${field("max_rounds","Round limit",10,"number","required min=1")}`,"sessions","","Create session");
+    case "start":{
+      const free=data.npcs.filter(n=>!n.busy);
+      const initial=free.find(n=>free.some(m=>m!==n&&m.location===n.location))?.location||"";
+      popup("NPC conversation",`
+        ${locationSelect(data.world.locations,initial,data.world.name)}
+        <small>Choose at least two available characters here. After creating a session, step through rounds or run automatically.</small>
+        <div id="attendees" class="stack"></div>
+        ${check("public","Public conversation",false)}
+        ${field("topic","Conversation topic","","area")}${field("max_rounds","Round limit",10,"number","required min=1 max=1000")}`,"sessions","","Create session");
+      const picker=$("dialog [name=location]");
+      picker.onchange=()=>{
+        const local=data.npcs.filter(n=>(n.location||"")===picker.value);
+        $("#attendees").innerHTML=local.map(n=>`<label class="inline"><input type="checkbox" name="npcs" value="${esc(n.id)}" ${n.busy?"disabled":""}>${esc(n.name)}${n.busy?" · Busy":""}</label>`).join("")||empty("No characters at this location.");
+      };
+      return picker.onchange();
+    }
     case "log":{
       const detail=await request(base()+"logs/"+encodeURIComponent(id));
       return popup("Model exchange",`<pre>${esc(JSON.stringify(detail,null,2))}</pre>`);
@@ -333,10 +512,10 @@ async function save(form){
     return load();
   }
   if(form.dataset.id)body.id=form.dataset.id;
-  if(kind==="locations"||kind==="events")return applyLore(kind,body);
+  if(kind==="locations"||kind==="events"||kind==="routes")return applyLore(kind,body);
   if(kind==="create"&&!canLeave())return;
   if(kind==="world"){
-    body={...body,...draft};
+    body={...body,...draft,autonomous:fd.has("autonomous"),speed:Number(body.speed),interval:Number(body.interval)};
     const fresh=await request(base()+"state");
     if(Object.keys(body).some(k=>JSON.stringify(fresh.world[k])!==JSON.stringify(data.world[k]))){
       throw Error("The world changed while you were editing. Copy your changes and refresh.");
@@ -350,6 +529,7 @@ async function save(form){
   }
   if(kind==="create")url=prefix+"worlds";
   if(kind==="sessions"){
+    body.public=fd.has("public");
     body.npcs=fd.getAll("npcs");
     if(body.npcs.length<2)throw Error("Choose at least two characters.");
     body.max_rounds=Number(body.max_rounds);
@@ -363,6 +543,7 @@ async function save(form){
     }
   }
   if(kind==="npcs"){
+    body.schedule=rowsValue($("#schedule"),body).map(({appointment,...row})=>({...row,location:appointment}));
     const old=data.npcs.find(n=>n.id===body.id);
     if(old?.revision)body.revision=old.revision;
     body.portrait=$("#preview").getAttribute("src");
@@ -379,7 +560,7 @@ async function save(form){
     }).filter(m=>m.text);
   }
   // Don't replace a character's newly acquired memories with an older form.
-  if(body.id){
+  if(body.id&&kind!=="move"){
     const collection=kind==="inventory"?"users":kind;
     const record=snapshot=>snapshot[collection].find(r=>r.id===body.id);
     const fresh=await request(base()+"state");
