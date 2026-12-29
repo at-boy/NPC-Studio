@@ -51,7 +51,7 @@ def prepare(source, destination):
         speed=0,
         autonomous=False,
         experiment=dict(
-            start=start.isoformat(), hours=0, duration=168, status="ready", step=4
+            start=start.isoformat(), hours=0, duration=168, status="ready", step=2
         ),
     )
     d["users"] = {}

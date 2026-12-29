@@ -1,3 +1,4 @@
+import pytest
 import time
 from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
@@ -6,12 +7,13 @@ from test_greyhaven import scenario
 from test_studio import client, root, W, wait
 
 
-def test_seven_days(tmp_path, monkeypatch):
+@pytest.mark.parametrize("step", [2, 4])
+def test_seven_days(tmp_path, monkeypatch, step):
     d = greyhaven.prepare(scenario())
     w = d["world"]
     start = roads.world_now(w)
     w["experiment"] = dict(
-        start=start.isoformat(), duration=168, status="ready", hours=0, step=4
+        start=start.isoformat(), duration=168, status="ready", hours=0, step=step
     )
     assert "island" not in roads.exits(w, "") and "" not in roads.exits(w, "island")
     db = store.Store(tmp_path)
@@ -32,6 +34,10 @@ def test_seven_days(tmp_path, monkeypatch):
         p["reflect_due"] = False
         return dict(reflect=False)
 
+    async def skip(*args):
+        return dict(keep=[], belief="")
+
+    monkeypatch.setattr(server.experience, "select", skip)
     monkeypatch.setattr(server.engine, "decide", decide)
     monkeypatch.setattr(server.sleep, "reflect", reflect)
     with TestClient(server.app) as c:
@@ -39,7 +45,7 @@ def test_seven_days(tmp_path, monkeypatch):
         assert c.post(W + "/users", json={"username": "observer"}).status_code == 403
         assert c.get(W + "/admin/state").status_code == 401
         assert c.get(W + "/state").status_code == 403
-        for _ in range(600):
+        for _ in range(1200):
             r = c.get("/watch/state")
             if r.json()["experiment"]["status"] != "running":
                 break
@@ -78,6 +84,10 @@ def test_timeline_evidence_and_unavailable_action(client, monkeypatch):
             leave=False,
         )
 
+    async def skip(*args):
+        return dict(keep=[], belief="")
+
+    monkeypatch.setattr(server.experience, "select", skip)
     monkeypatch.setattr(server.engine, "decide", decide)
     sid = client.post(W + "/admin/think", json={}).json()["id"]
     wait(client, sid)

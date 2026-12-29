@@ -43,7 +43,7 @@ def available_npc(p):
 def occupied(d):
     return {
         i for s in d["sessions"].values() if s["status"] == "open" for i in s["active"]
-    }
+    } | d.get("_remembering", set())
 
 
 def create_session(d, body, admin):
@@ -268,15 +268,6 @@ def apply(d, s, key, decision):
     if speech or action:
         message(s, p, speech, action)
     participants = [*s["active"], *s.get("players", [s["user"]] if s["user"] else [])]
-    if decision.get("memory"):
-        p["memories"].append(
-            dict(
-                text=decision["memory"],
-                session=s["id"],
-                time=now(),
-                participants=participants,
-            )
-        )
     if decision.get("goal"):
         p["goals"] = decision["goal"]
         p["goal_group"] = participants
@@ -284,6 +275,7 @@ def apply(d, s, key, decision):
     if rid in participants and rid != key and decision.get("relationship"):
         p["relationships"][rid] = decision["relationship"]
         p.setdefault("relationship_groups", {})[rid] = participants
+    market = ""
     if decision.get("trade") and not s.get("public") and len(s.get("players", [])) <= 1:
         try:
             d["transactions"][uid()] = trade(d, s, key, decision["trade"])
@@ -291,5 +283,7 @@ def apply(d, s, key, decision):
             message(
                 s, dict(id="system", name="Market"), action="No exchange. " + exc.detail
             )
+        market = s["messages"][-1]["action"]
     if decision["leave"]:
         message(s, p, action="Leaves the conversation.")
+    return market

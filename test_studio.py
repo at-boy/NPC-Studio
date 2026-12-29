@@ -21,7 +21,11 @@ def root(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def client(root, capsys):
+def client(root, capsys, monkeypatch):
+    async def keep_result(*args):
+        return dict(keep=["result"], belief="")
+
+    monkeypatch.setattr(server.experience, "select", keep_result)
     with TestClient(server.app) as c:
         secret = capsys.readouterr().out.split()[-1]
         assert c.get(W + "/admin/state").status_code == 401
