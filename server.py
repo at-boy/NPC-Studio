@@ -1270,6 +1270,8 @@ async def generate(wid, sid):
                             log,
                         )
                     else:
+                        if s.get("reply_to") and d["world"].get("experiment", {}).get("step")==0.5:
+                            d["world"]["experiment"]["served"].append(i)
                         d["npcs"][i].pop("idle_since", None)
                         args = deepcopy(inputs(d, s, i, instant))
                         inputs_menu[i] = args[1]["options"]
