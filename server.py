@@ -118,6 +118,27 @@ def view(s):
     )
 
 
+def expire_replies(d):
+    changed = False
+    for s in d["sessions"].values():
+        if s.get("deferred_leave") and s["status"]=="open" and s["id"] not in tasks:
+            changed |= quest_links.finish_departures(d,s)
+    if changed:
+        save(d)
+
+
+async def reply_timer():
+    while True:
+        await asyncio.sleep(.5)
+        for d in worlds.values():
+            token = trial_time.set(d["world"]["clock_world"]) if LAB else None
+            try:
+                expire_replies(d)
+            finally:
+                if token is not None:
+                    trial_time.reset(token)
+
+
 def expire():
     limit = int(os.getenv("IDLE_MINUTES", "60")) * 60
     for d in worlds.values():
@@ -126,6 +147,7 @@ def expire():
                 limit > 0 and not LAB
                 and s["status"] == "open"
                 and s["id"] not in tasks
+                and not any(quest_links.waiting(d,s,i) for i in s["active"])
                 and time() - datetime.fromisoformat(s["updated"]).timestamp() > limit
             ):
                 end(s)
@@ -326,6 +348,9 @@ def advance_clock(d):
     for p in d["npcs"].values():
         if p.get("status") == "draft":
             continue
+        if any(s["status"]=="open" and p["id"] in s["active"] and quest_links.waiting(d,s,p["id"])
+               for s in d["sessions"].values()):
+            continue
         before = p["location"], available_npc(p)
         previous = p["condition"]["state"]
         if sleep.advance(w, p):
@@ -525,8 +550,9 @@ async def lifespan(app):
         )
     else:
         worker = asyncio.create_task(cleanup())
+    reply_worker = asyncio.create_task(reply_timer())
     yield
-    jobs = [worker, *tasks.values(), *background]
+    jobs = [reply_worker,worker, *tasks.values(), *background]
     for job in jobs:
         job.cancel()
     await asyncio.gather(*jobs, return_exceptions=True)
@@ -1185,6 +1211,7 @@ async def quest_response(wid: str, qid: str, action: str, b: dict):
     d = get(wid)
     u = player(d,b)
     result = quests.respond(d, u["id"], qid, action)
+    expire_replies(d)
     save(d)
     return result
 
@@ -1371,6 +1398,10 @@ def inputs(d, s, key, instant=None):
                             if v[0] != "private" or v[1] in ids}
     life.options(d, p, s, ids, world)
     quest_links.add_choices(d, p, world, ids, s)
+    if quest_links.waiting(d,s,key):
+        p["physical"]["awaiting_quest_reply"] = "Departures wait for an answer or 90 real seconds from the offer."
+        world["options"] = {label:pair for label,pair in world["options"].items()
+                            if pair[0] not in ("move","sleep","depart","rest","dismiss")}
     # Recent physical feedback is short-lived context, independent of durable memories.
     if not p.get("private") or not s.get("public"):
         p["physical"]["recent_results"] = [
@@ -1538,7 +1569,8 @@ async def generate(wid, sid):
                     if op == "quest":
                         quests.respond(d,key,*target)
                     elif op == "quest_offer":
-                        quest_links.offer(d,p,target,choice)
+                        q = quest_links.offer(d,p,target,choice)
+                        q.update(offer_session=sid,reply_until=quest_links.wall_time()+90)
                     life.apply(d, p, s, op, target, choice)
                     if op == "item":
                         quest_links.commit_transfer(d,next(reversed(d["transactions"])))
@@ -1599,6 +1631,11 @@ async def generate(wid, sid):
                 if s.get("ambient") or s.get("reply_to"):
                     choice["action"] = ""
                 choice.pop("memory", None)
+                if choice["leave"] and quest_links.waiting(d,s,key):
+                    pending = s.setdefault("deferred_leave",[])
+                    if key not in pending:
+                        pending.append(key)
+                    choice["leave"] = False
                 market = apply(d, s, key, choice)
                 if market:
                     if not market.startswith("No exchange."):
@@ -1639,6 +1676,7 @@ async def generate(wid, sid):
                             and o["status"] == "pending"
                         ):
                             o["status"] = "expired"
+            quest_links.finish_departures(d,s)
             if s.get("reply_to"):
                 s.setdefault("heard_until", {})[ids[0]] = before
             s["round"] += 1

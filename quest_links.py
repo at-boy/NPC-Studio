@@ -1,11 +1,12 @@
 """Translate committed exchanges and actor-visible choices to quest engine inputs."""
 import json
+from time import time as wall_time
 
 import community
 import estate
 import goods
 import quests
-from domain import person, require, text
+from domain import person, require, text, message, end
 
 
 def options(d, actor=None):
@@ -196,3 +197,31 @@ def add_choices(d, p, world, ids, session):
                 add("Offer quest to "+person(d,i)["name"],"quest_offer",i)
             physical["quest_choices"] = {
                 k:[x["name"] for x in v if len(x["name"])<=60][:18] for k,v in options(d,p).items()}
+
+
+def waiting(d, session, actor):
+    """Offer deadlines use the host clock even when the world clock is stopped."""
+    return any(q.get("offer_session")==session["id"] and q["issuer"]==actor
+               and q["status"]=="offered" and q["assignee"] in session["players"]+session["active"]
+               and q["reply_until"]>wall_time() for q in d.get("quests",{}).values())
+
+
+def finish_departures(d, session):
+    """Only carry out departures actually chosen by a model."""
+    changed = False
+    for actor in list(session.get("deferred_leave", [])):
+        if waiting(d,session,actor):
+            continue
+        session["deferred_leave"].remove(actor)
+        changed = True
+        if session["status"]!="open" or actor not in session["active"]:
+            continue
+        message(session,d["npcs"][actor],action="Leaves the conversation.")
+        session["active"].remove(actor)
+        session["departures"][actor]=len(session["messages"])
+        for trade in session["offers"]:
+            if actor in (trade["sender"],trade["target"]) and trade["status"]=="pending":
+                trade["status"]="expired"
+        if len(session["active"])+len(session["players"])<2:
+            end(session)
+    return changed

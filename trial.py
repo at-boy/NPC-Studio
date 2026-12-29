@@ -46,9 +46,17 @@ async def player_window(d, api):
     if api.town.online(d):
         # Give players a chance to start a conversation between busy batches.
         await asyncio.sleep(10)
-    while pending := [job for sid, job in api.tasks.items()
-                      if sid in d["sessions"] and not job.done()]:
-        await asyncio.wait(pending)
+    # New turns, including a second offer, may arrive while waiting for a reply.
+    while True:
+        pending = [job for sid, job in api.tasks.items()
+                   if sid in d["sessions"] and not job.done()]
+        if pending:
+            await asyncio.wait(pending)
+        elif any(s.get("user") and s["status"]=="open" and any(
+                api.quest_links.waiting(d,s,i) for i in s["active"]) for s in d["sessions"].values()):
+            await asyncio.sleep(.5)
+        else:
+            break
     for s in d["sessions"].values():
         if (s.get("user") and not s.get("room") and s["status"]=="open"
                 and not any(api.time()-api.town.seen.get(k,0) < 120 for k in s["players"])):

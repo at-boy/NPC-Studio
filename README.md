@@ -219,3 +219,7 @@ The world API exposes quests and quest_options in player and admin state. POST J
 Other steps include visit with a location ID and message with a character ID and message. A location delivery target starts with place: followed by the location ID. Empty location IDs represent the town square. NPCs may propose steps in private conversation. Only authorized participants see their journal, while administrators can inspect all quests.
 
 For the isolated three-day study, run `python3 prepare_trial.py data /path/to/unused-folder --quests`. This replaces the ordinary seven-day fixture with 72 hours and three optional offers in the export only. Rowan starts with ink, the brass seal is in the library and Perrin has an exact message for Nessa. Nothing forces acceptance, movement or delivery. Launch with the existing trial instructions using the new data directory.
+
+### Quest reply window
+
+When an NPC submits a structured offer in a chat, voluntary departure waits up to 90 real seconds for the recipient to accept or decline. Each offer has its own clock. Saying something that sounds like a quest does not open a window. An unanswered offer stays in the journal. If the NPC intended to stay, timeout does not make them leave. Players may end the conversation at any point. NPC-only sessions retain their configured turn limit. During a player trial the world waits for pending player replies within this window.
