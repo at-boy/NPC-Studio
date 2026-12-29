@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" width="360" height="360" role="img">
+<title>Nessa Reed</title>
+<defs>
+<linearGradient id="sky" x2="0.5" y2="1"><stop stop-color="#236363"/><stop offset="1" stop-color="#82b799"/></linearGradient>
+<linearGradient id="skin" x2="0.87" y2="0.45"><stop stop-color="#df9262"/><stop offset=".58" stop-color="#a5543c"/><stop offset="1" stop-color="#743140"/></linearGradient>
+<linearGradient id="hair" x2="0.87" y2="0.45"><stop stop-color="#613429"/><stop offset=".58" stop-color="#2c1924"/><stop offset="1" stop-color="#211627"/></linearGradient>
+<linearGradient id="cloth" x2="0.87" y2="0.45"><stop stop-color="#e67a4d"/><stop offset=".58" stop-color="#aa3542"/><stop offset="1" stop-color="#54213a"/></linearGradient>
+<pattern id="cut" x="0" y="0" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M-1 1L1 -1M0 4L4 0M3 5L5 3" stroke="#281923" stroke-width="1"/></pattern>
+</defs>
+<path fill="url(#sky)" d="M0 0H180V180H0Z"/>
+<g fill="none" stroke="#f8d08b" stroke-width=".8" opacity=".8">
+<circle cx="90" cy="85" r="78"/><circle cx="90" cy="85" r="73" stroke-width="6" stroke-dasharray=".8 4"/>
+<path d="M90 0V171M0 85H180M0 175L180-5M0-5L180 175"/>
+<path fill="#ffe5ae" d="M21 48l1 5 5 1-5 1-1 5-1-5-5-1 5-1ZM155 98l1 6 6 1-6 1-1 6-1-6-6-1 6-1Z"/>
+</g>
+<g stroke="#281923" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="url(#skin)">
+<path fill="#201825" d="M31 70Q20 38 45 39Q63 7 110 21Q139 24 141 49Q163 64 148 83Q169 103 151 114Q160 135 135 142L57 145Q19 151 27 121Q8 102 31 90Z"/>
+<path fill="url(#hair)" d="M54 31C32-3 100-11 110 18L120 38Z"/>
+<path d="M70 111L65 139L27 170L118 180L135 142L110 132L108 107Z"/>
+<path fill="#592838" stroke="none" d="M69 121L67 143L107 125L106 110Z"/>
+<path fill="url(#skin)" d="M46 69Q35 65 34 78Q36 93 50 96Q57 115 83 128Q96 133 108 121Q129 103 128 93Q148 93 145 77Q142 67 134 72L127 40L68 28Z"/>
+<path fill="#7f3538" stroke="none" d="M120 45L108 76L116 86L110 104L85 129L101 126L127 100L134 67Z"/>
+<path fill="url(#cut)" opacity=".6" stroke="none" d="M98 122L119 94L138 80L127 102L109 120Z"/>
+<path fill="#2f1822" stroke="none" d="M54 69Q67 54 84 68L79 69Q65 62 54 69M98 68Q108 55 124 66L110 63L101 70Z"/>
+<path fill="#ffe1b3" stroke-width="1.6" d="M55 77Q70 69 82 78Q71 86 55 77M100 77Q110 69 123 75Q114 84 100 77"/>
+<path fill="#1d1820" d="M54 74Q57 78 68 74L57 78ZM118 74L126 72L121 76Z"/>
+<circle cx="70" cy="77" r="4" fill="#392023"/><circle cx="111" cy="76" r="4" fill="#392023"/>
+<path stroke="#fff1d5" stroke-width="2.4" d="M69 76h.1M110 75h.1"/>
+<path fill="#cd7856" stroke-width="1.4" d="M91 79L98 94L91 98L81 95L84 92"/>
+<path fill="#812636" stroke-width="1.5" d="M72 104Q81 107 88 104L92 105Q99 101 109 102Q92 124 72 104Z"/>
+<path fill="#ffebce" stroke="none" d="M77 106Q92 109 105 104Q92 114 77 106"/>
+<path fill="none" stroke="#ffc867" stroke-width="3" d="M127 94Q153 85 148 111Q144 126 134 115Q128 104 136 93M44 93Q29 88 31 110Q38 126 46 115Q53 104 44 93"/>
+<path fill="url(#hair)" d="M41 74C19 45 50 28 64 29C99 8 147 31 138 75Q124 70 115 48Q94 61 74 44Q56 63 48 59L51 81Z"/>
+<path fill="url(#cloth)" d="M34 59Q29 25 58 22Q82 4 120 21Q151 27 141 67Q128 44 92 42Q53 55 34 59Z"/>
+<path fill="none" stroke="#ffd889" stroke-width="2" d="M38 52Q53 55 107 26M38 42Q44 41 59 34M63 24Q87 26 92 31M103 35Q130 43 136 49"/>
+<path fill="#f5bb60" d="M103 29L113 18L124 28L114 42Z"/><circle cx="114" cy="29" r="4.3" fill="#326364"/>
+<path fill="url(#cloth)" d="M0 180Q8 150 46 143L57 124L93 162L121 130L137 147Q167 149 180 180"/>
+<path fill="none" stroke="#f0be71" d="M12 171L50 149L58 137L88 169L124 139L135 154L167 171M64 133Q92 151 113 134"/>
+<circle cx="91" cy="146" r="6" fill="#396960" stroke="#f6bf66"/>
+<path fill="#391d31" d="M58 180L83 165L118 180Z"/>
+</g>
+</svg>

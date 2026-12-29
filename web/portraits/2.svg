@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" width="360" height="360" role="img">
+<title>Rowan Flint</title>
+<defs>
+<linearGradient id="sky" x2="0.5" y2="1"><stop stop-color="#933e32"/><stop offset="1" stop-color="#f3b65e"/></linearGradient>
+<linearGradient id="skin" x2="0.87" y2="0.45"><stop stop-color="#f4be83"/><stop offset=".58" stop-color="#cb8053"/><stop offset="1" stop-color="#8d443a"/></linearGradient>
+<linearGradient id="hair" x2="0.87" y2="0.45"><stop stop-color="#f2ddb8"/><stop offset=".58" stop-color="#a48e75"/><stop offset="1" stop-color="#4a4140"/></linearGradient>
+<linearGradient id="cloth" x2="0.87" y2="0.45"><stop stop-color="#3d5d69"/><stop offset=".58" stop-color="#243b4a"/><stop offset="1" stop-color="#132331"/></linearGradient>
+<pattern id="cut" x="0" y="0" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M-1 1L1 -1M0 4L4 0M3 5L5 3" stroke="#271d24" stroke-width="1"/></pattern>
+</defs>
+<path fill="url(#sky)" d="M0 0H180V180H0Z"/>
+<g fill="none" stroke="#f8d08b" stroke-width=".8" opacity=".8">
+<circle cx="90" cy="85" r="78"/><circle cx="90" cy="85" r="73" stroke-width="6" stroke-dasharray=".8 4"/>
+<path d="M90 0V171M0 85H180M0 175L180-5M0-5L180 175"/>
+<path fill="#ffe5ae" d="M21 48l1 5 5 1-5 1-1 5-1-5-5-1 5-1ZM155 98l1 6 6 1-6 1-1 6-1-6-6-1 6-1Z"/>
+</g>
+<g stroke="#271d24" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="url(#skin)">
+<path fill="url(#cloth)" d="M1 180L9 148L38 134L29 98L139 96L144 131Q176 138 180 170L180 180"/>
+<path fill="#142331" d="M19 157L54 138L99 164L149 128L134 180L45 180Z"/>
+<path fill="none" stroke="#e4b46c" d="M18 146L45 136L36 110M145 139L166 149"/>
+<path fill="url(#hair)" d="M35 64Q23 77 32 102L26 99L49 128L130 116L147 86L141 90L142 57Z"/>
+<path d="M44 76L47 52L127 39L141 54L135 96L121 124L68 135L45 102Q26 90 33 76Q36 71 44 76Z"/>
+<path fill="#a14a34" stroke="none" d="M122 47L95 73L111 86L128 87L118 99L107 103L122 115L135 95L140 57ZM64 82L78 91L57 91L54 86Z"/>
+<path stroke-width="1.4" fill="none" d="M62 65L86 62M74 58L100 56M109 60L129 57M58 84L83 88M112 85L128 80M86 89L73 100M39 81L44 88"/>
+<path fill="#f3d09d" d="M62 78L88 81Q74 91 62 78M111 78L130 72Q124 83 111 78"/>
+<path stroke="#142331" stroke-width="6" d="M77 82h.3M119 77h.3"/>
+<path fill="url(#hair)" d="M52 76Q65 60 91 76L89 81Q62 71 52 76M106 78L108 70L130 63L135 68Q124 67 106 78Z"/>
+<path fill="url(#skin)" d="M100 70L112 93L108 98L94 101L88 97L94 94"/>
+<path fill="url(#hair)" d="M46 81L68 98L74 109Q91 115 119 105L135 88L132 116L139 110Q136 132 120 148L123 139Q115 156 85 168L89 157L60 148L68 147Q36 129 46 81Z"/>
+<path fill="#2b2327" d="M77 113Q94 101 118 109L108 120L91 121Z"/>
+<path fill="url(#hair)" d="M47 105Q65 118 74 105Q88 91 102 101Q119 93 125 104L132 100Q129 119 115 112L102 107Q59 127 47 105Z"/>
+<path fill="none" stroke="#fbebbd" stroke-width="1.8" d="M51 115Q55 128 69 136M55 115Q60 124 69 127M67 121Q73 133 91 141M80 123Q83 135 97 136M93 126L100 131M79 143L97 150M59 111L88 103M112 103L123 106"/>
+<path fill="url(#cut)" stroke="none" opacity=".8" d="M92 159L106 135L125 118L134 116L111 151Z"/>
+<path fill="url(#cloth)" d="M37 69L32 51Q13 38 32 24Q82 2 135 17Q162 22 150 41L139 55L102 52Z"/>
+<path fill="#1e2431" d="M40 68L45 52Q92 34 140 43L160 52Q164 60 122 56Q69 51 40 68Z"/>
+<path fill="none" stroke="#deb269" d="M45 51Q90 32 139 41M49 58Q83 43 112 46"/>
+<circle cx="95" cy="33" r="13" fill="#192d3a" stroke="#d7a250"/>
+<path fill="none" stroke="#f8d592" stroke-width="2" d="M95 27V41M87 35Q95 45 103 35M91 31H99"/>
+<circle cx="95" cy="26" r="2" fill="none" stroke="#f8d592" stroke-width="2"/>
+<path fill="#c5904b" d="M143 155L153 148L165 158L152 166Z"/><circle cx="31" cy="157" r="5" fill="#ebbb6a"/>
+</g>
+</svg>
