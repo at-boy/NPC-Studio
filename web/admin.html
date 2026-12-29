@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administration · NPC Studio</title>
+  <link rel="stylesheet" href="/static/admin.css">
+  <script defer src="/static/admin.js"></script>
+</head>
+<body>
+  <main id="gate">
+    <form id="login">
+      <div class="seal">✦</div>
+      <p class="eyebrow">NPC Studio</p>
+      <h1>Administration</h1>
+      <label>Administrator password
+        <input type="password" name="password" required autofocus autocomplete="current-password">
+      </label>
+      <button class="primary">Sign in</button>
+      <small>On first launch, find the generated password in the server terminal.</small>
+      <a href="/">← Back to chat</a>
+    </form>
+  </main>
+  <div id="studio" hidden>
+    <aside>
+      <div class="brand"><span class="seal">✦</span> NPC Studio</div>
+      <div id="worlds"></div>
+      <nav aria-label="Administration"></nav>
+      <footer><a href="/">Open chat ↗</a><button id="logout">Sign out</button></footer>
+    </aside>
+    <main id="workspace">
+      <header><span class="eyebrow">Administration</span><button id="refresh">↻ Refresh</button></header>
+      <div id="page"></div>
+    </main>
+  </div>
+  <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+  <div id="alert" role="status" hidden></div>
+</body>
+</html>
