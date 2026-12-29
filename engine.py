@@ -254,7 +254,8 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
             schema["properties"]["writing"]={"type":"string"}
             schema["required"].append("writing")
     if "public" in session:context["visibility"]="public" if session.get("public") else "private"
-    system = _ROLE + "\nWorld rules: " + world.get("rules", "") + "\nCharacter rules: " + npc.get("rules", "")
+    role = _ROLE.replace("Speech is at most one short spoken sentence.", "Speak naturally in up to three short sentences.") if session.get("reply_to") else _ROLE
+    system = role + "\nWorld rules: " + world.get("rules", "") + "\nCharacter rules: " + npc.get("rules", "")
     if moves:
         system += "\n" + _TRAVEL
     if "target" in schema["properties"]:
@@ -265,6 +266,12 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
         system += "\nChoose only your intent. You will describe the result later. Speech precedes the outcome. Inspect identifies an object. Only Read reveals its text. Consider your time until exhaustion and whether you want to sleep or rest. You may freely choose Stay and remain silent to wait."
     else:
         system += "\nFor action, give a short visible gesture in third person without asterisks. Both fields may be empty. Do not narrate reading, writing, moving or exchanging in action."
+    if session.get("reply_to"):
+        context["private_conversation"] = dict(
+            turn=session.get("round", 0) + 1,
+            limit=session.get("max_rounds", 12),
+        )
+        system += "\nThis is a private conversation. Consider your partner's last words and your own aims. Stay with leave=false keeps the exchange open for their next reply. You can ask, explain, disagree, act, or stay silent. Set leave=true to finish when you wish, including when you have nothing more to discuss. Moving, sleeping or resting ends the conversation. A promise does not perform an action."
     if session.get("ambient"):
         system += "\nThis is a free moment. A Talk privately choice addresses only that person. Otherwise speech is public. Do not invent a listener."
     await _generate(npc,providers,context,schema,system,partial,log,transport)

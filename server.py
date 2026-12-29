@@ -965,6 +965,8 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         revised = scenery.validate(w, b, d["sessions"].values())
         interval = b.get("interval", w["interval"])
         enabled = b.get("autonomous", w["autonomous"])
+        limit = b.get("conversation_limit", w.get("conversation_limit", 12))
+        require(type(limit) == int and 3 <= limit <= 100, "Use 3 to 100 speaker turns")
         minutes = b.get("idle_minutes", w.get("idle_minutes", 30))
         require(type(minutes) == int and 1 <= minutes <= 1440, "Use 1 to 1440 world minutes")
         require(
@@ -982,7 +984,7 @@ async def edit(wid: str, section: str, b: dict, req: Request):
             "Vehicles cannot arrive inside a home",
         )
         w.update(candidate["world"])
-        w.update(**revised, interval=interval, autonomous=enabled, idle_minutes=minutes)
+        w.update(**revised, interval=interval, autonomous=enabled, idle_minutes=minutes, conversation_limit=limit)
         advance_clock(d)
         labels = {p["id"]: p["name"] for p in w["locations"]}
         for s in d["sessions"].values():
@@ -1271,11 +1273,16 @@ async def generate(wid, sid):
                         )
                     else:
                         if s.get("reply_to") and d["world"].get("experiment", {}).get("step")==0.5:
-                            d["world"]["experiment"]["served"].append(i)
+                            served = d["world"]["experiment"]["served"]
+                            if i not in served:
+                                served.append(i)
                         d["npcs"][i].pop("idle_since", None)
                         args = deepcopy(inputs(d, s, i, instant))
                         inputs_menu[i] = args[1]["options"]
                         heard_by[i] = args[4]["messages"][-24:]
+                        if s.get("reply_to"):
+                            heard_by[i] = s["messages"][s.get("heard_until", {}).get(i, 0):][-24:]
+
                         choice = await engine.decide(*args, partial, log)
                         choice["selected"] = args[1]["options"].get(
                             choice.get("travel"), ("stay", "")
@@ -1375,7 +1382,9 @@ async def generate(wid, sid):
                     sleep.contact(d["world"], p, [target])
                     s["active"].append(target)
                     s["npcs"].append(target)
-                    s.update(ambient=False, reply_to=target, max_rounds=2)
+                    automatic.add(sid)
+                    s.update(ambient=False, reply_to=target,
+                             max_rounds=d["world"].get("conversation_limit", 12))
                 if op in ("depart", "move"):
                     try:
                         if op == "depart":
@@ -1416,7 +1425,7 @@ async def generate(wid, sid):
                     ]
                 )[-3:]
                 draft = (
-                    activity.narration_draft(d, s, p)
+                    activity.narration_draft(d, s, p, before)
                     if (s.get("ambient") or s.get("reply_to")) and "document" not in facts
                     else None
                 )
@@ -1433,6 +1442,8 @@ async def generate(wid, sid):
                             and o["status"] == "pending"
                         ):
                             o["status"] = "expired"
+            if s.get("reply_to"):
+                s.setdefault("heard_until", {})[ids[0]] = before
             s["round"] += 1
             s["updated"] = now()
             streams[sid] = {}
@@ -1469,7 +1480,18 @@ async def generate(wid, sid):
                 )
             finally:
                 d["_remembering"].difference_update(reserved)
-            if s.get("reply_to") and s["status"] == "open" and s["round"] == 1:
+            if s.get("reply_to") and s["status"] == "open":
+                # Both speakers remain reserved until the exchange closes.
+                if (len(s["active"]) != 2 or not town.together(d, s)
+                        or any(d["npcs"][k]["condition"]["state"] != "awake"
+                               for k in s["active"])):
+                    end(s)
+                    save(d)
+                    return
+                s["reply_to"] = next(k for k in s["active"] if k != ids[0])
+                if sid not in automatic:
+                    save(d)
+                    return
                 continue
             if sid not in automatic or s["status"] == "ended":
                 return

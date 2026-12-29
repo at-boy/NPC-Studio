@@ -22,7 +22,7 @@ def test_private_initiator_and_reply_use_committed_narration(client, monkeypatch
             travel="Talk privately to Rowan Flint" if s.get("ambient") else "Stay",
             speech="Ready?" if s.get("ambient") else "",
             action="Invented gesture",
-            leave=False,
+            leave=bool(s.get("reply_to")),
         )
 
     async def infer(p, providers, context, schema, system, partial, log, transport):
@@ -48,7 +48,7 @@ def test_private_initiator_and_reply_use_committed_narration(client, monkeypatch
     assert len(calls) == 2 and "with Rowan Flint" in calls[0]
     assert "Stayed in place" in calls[1]
     assert not s["public"]
-    assert [m["action"] for m in s["messages"]] == ["Mira nods.", "Rowan waits."]
+    assert [m["action"] for m in s["messages"]] == ["Mira nods.", "Rowan waits.", "Leaves the conversation."]
     saved = store.Store(root).load()["default"]
     for row in saved["timeline"]:
         assert row["narration"] in row["outcome"]
