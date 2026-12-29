@@ -193,3 +193,9 @@ Byte counts distinguish the serialized request body, the UTF-8 response text sto
 Trials default to read-only. Add STUDIO_TRIAL_PLAY=1 alongside STUDIO_TRIAL=1 to enable /play on that copy. The observer remains at /watch. Use only on a trusted LAN. Anyone can use a username and see its conversations. Admin credentials still protect model logs and administrator operations remain read-only during trials.
 
 The timeline marks the first username registration or return and the first player message separately. While players are present, there is a ten-second window between batches for starting conversations. The world clock waits for active player responses. Disconnected private groups release their characters after two real minutes offline, checked at batch boundaries. New player writes stop at the end of the observation.
+
+## Giving items to players
+
+In Users, choose Give item on a player card. Select a portable non-unique type or enter a new name and optional description. New types are portable and tradable. The quantity is added to the existing inventory. Each grant creates a dated admin Activity entry with the recipient, quantity and resulting balance. Repeating the same request ID returns the existing receipt. A new form creates a new grant.
+
+During an opt-in player trial this is the only permitted admin world change. It is unavailable on observation-only copies and after the clock stops.

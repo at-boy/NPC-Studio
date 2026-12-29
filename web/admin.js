@@ -541,7 +541,7 @@ function render(){
     const users=tab==="Users";
     body.innerHTML=(users?data.users:data.objects).map(o=>`<article class="card row">
       <div><h3>${esc(o.name)}</h3><small>${esc(users?where(o.location)+" · "+quantities(o.inventory):o.description)}</small>${users?"":`<p class="hint">${esc(Object.keys(flags).filter(k=>o[k]??["portable","tradeable"].includes(k)).map(k=>flags[k]).join(" · "))} · Comfort ${esc(o.comfort||0)}</p>`}</div>
-      <div class="inline">${users?button("Move","move",o.id):""}${button(users?"Edit inventory":"Edit object",users?"inventory":"object",o.id)}</div></article>`).join("")||empty(users?"Users appear after entering chat.":"Create an object before assigning it to an inventory.");
+      <div class="inline">${users&&data.grant_enabled?button("Give item","grant",o.id,"primary"):""}${users&&data.trial_mode?"":(users?button("Move","move",o.id):"")+button(users?"Edit inventory":"Edit object",users?"inventory":"object",o.id)}</div></article>`).join("")||empty(users?"Users appear after entering chat.":"Create an object before assigning it to an inventory.");
   }else if(tab==="World"){
     worldEditor(body,data.world);
   }else if(tab==="Model logs"){
@@ -1081,6 +1081,28 @@ async function command(cmd,id){
       const o=data.objects.find(o=>o.id===id)||{};
       return popup(id?"Edit object":"New object",nameField(o.name)+field("description","Description · optional",o.description,"area")+attributes(o),"objects",id);
     }
+    case "grant":{
+      const person=data.users.find(u=>u.id===id);
+      const options=data.objects.filter(o=>o.portable!==false&&!o.unique);
+      popup("Give item to "+person.name,`
+        <label>Object type<select name="item"><option value="">Create new type</option>
+          ${options.map(o=>option(o.id,o.name)).join("")}</select></label>
+        <div class="stack" id="new-type">
+          ${field("name","Name","","text","required maxlength=100")}
+          ${field("description","Description · optional","","area")}
+          <small>New types are portable and tradable.</small>
+        </div>
+        ${field("quantity","Quantity to add",1,"number","required min=1 max=1000000000 step=1")}
+        <small>Adds to the existing inventory and records the grant in Activity.</small>
+      `,"grant",id,"Give item");
+      modal.querySelector("form").dataset.request=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+      modal.querySelector("select").onchange=e=>{
+        const hidden=!!e.target.value;
+        $("#new-type").hidden=hidden;
+        $("#new-type").querySelectorAll("input,textarea").forEach(i=>i.disabled=hidden);
+      };
+      return;
+    }
     case "inventory":{
       const u=data.users.find(u=>u.id===id);
       return popup(u.name+" · Inventory",inventory(u.inventory,u.id),"inventory",id);
@@ -1146,6 +1168,10 @@ async function save(form){
   if(kind==="objects"||kind==="approve-item"){
     for(const k of Object.keys(flags))body[k]=fd.has(k);
     body.comfort=Number(body.comfort);
+  }
+  if(kind==="grant"){
+    body.request_id=form.dataset.request;
+    body.quantity=Number(body.quantity);
   }
   let url=base()+kind;
   if(kind==="password"){
