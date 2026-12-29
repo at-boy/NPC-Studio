@@ -120,7 +120,7 @@ input,textarea{font-size:16px}
 #modal #alert{position:sticky;bottom:0}
 
 #scene{margin-top:22px;border-block:1px solid var(--edge);padding:11px 0}
-#scene+#roster{margin-top:20px}
+
 .setting,.sceneInfo{display:flex;align-items:center;gap:14px}
 .setting select{flex:1;max-width:330px;font-size:15px;padding:8px 10px}
 #narrate{margin-left:auto;color:var(--wine);border:1px solid #87374455}
@@ -138,8 +138,58 @@ input,textarea{font-size:16px}
 @media(max-width:620px){
   .setting{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
   .setting select{width:100%;max-width:none;font-size:16px}
-  #narrate{grid-column:1/-1;width:100%;padding:8px}
+  #narrate{padding:8px}
   #party h2{font-size:17px;gap:5px}
   #log{padding-block:14px}
 }
 @media(max-width:360px){#party h2 svg{display:none}}
+
+#trail,h1,#journeys,#routeDetails{overflow-wrap:anywhere}
+#trail{display:block}
+#scene{padding:0 0 16px}
+#scene #preview{padding:12px 0}
+#channels,#travel .setting,#players,#ongoing{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#channels{margin-top:8px}
+#channels button,.outline{padding:10px 15px}
+#narrate{margin-left:0}
+.outline{border:1px solid #45658155;background:var(--card)}
+#travel .setting{margin-bottom:7px}
+#travel select{max-width:480px}
+#travel label{min-width:72px}
+#journeys p,#routeDetails p{font-size:14px;padding:8px 11px;background:#efe8d8;border-left:3px solid #b99664;margin:8px 0}
+#journeys strong{color:var(--ink);font-weight:600}
+#private{margin-top:20px}
+#privateTitle{font-size:27px}
+#privateHint{font-size:14px;margin-top:3px}
+#players,#ongoing,#roster{margin-top:15px}
+#players button,#ongoing button{border:1px solid var(--edge);background:var(--card);max-width:100%;overflow-wrap:anywhere;text-align:left;padding:9px 13px}
+#players button[aria-pressed=true]{border-color:var(--wine);color:var(--wine);background:#f9e9e9;box-shadow:0 0 0 1px var(--wine)}
+#players button:hover,#ongoing button:hover{border-color:var(--wine)}
+#ongoing button{font-size:13px;border-left:3px solid #447e67}
+#ongoing .label,#players .label{color:var(--text);font-size:10px}
+#party .participant{display:flex;align-items:center;gap:7px;font:18px var(--serif);padding:0 10px;white-space:nowrap}
+#party .participant svg{width:20px}
+#audience{display:block;padding:6px 5%;font-size:12px;background:#fdf9f1}
+#history small{overflow:hidden;text-overflow:ellipsis}
+#compose>div{flex-wrap:wrap}
+@media(max-width:620px){
+  #lobby{padding-top:19px}
+  #travel .setting{display:grid;grid-template-columns:1fr auto;gap:4px 8px}
+  #travel label{grid-column:1/-1}
+  #travel select{width:100%;max-width:none}
+  #channels{gap:7px}
+  #channels button{padding:10px 8px;gap:6px;font-size:13px;flex:auto}
+  #channels button svg{width:17px}
+  #launch{gap:8px}
+  #begin{white-space:nowrap}
+  #players button,#ongoing button{padding:8px}
+  #audience{line-height:1.35}
+  #compose{padding:6px}
+}
+@media(max-height:520px){
+  #audience{display:none}
+  #log{padding-block:7px;min-height:60px}
+  #thread{overflow:auto}
+}
+#audience b{letter-spacing:.08em;text-transform:uppercase;color:var(--wine)}
+#intro{max-height:6.5em;overflow:auto;white-space:pre-wrap}
