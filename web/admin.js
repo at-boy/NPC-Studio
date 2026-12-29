@@ -260,6 +260,7 @@ async function save(form){
   }
   if(kind==="npcs"){
     const old=data.npcs.find(n=>n.id===body.id);
+    if(old?.revision)body.revision=old.revision;
     body.portrait=$("#preview").getAttribute("src");
     body.private=fd.has("private");
     body.relationships={};
