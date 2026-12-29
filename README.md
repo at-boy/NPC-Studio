@@ -175,3 +175,9 @@ The live world uses a per-resident idle timer. Change the interval in world sett
 Autonomous decisions and private replies select an intent first. The simulator resolves it before asking the model for visible narration alongside the private memory decision. Speech is still spoken before the result. A failed second call leaves the committed action intact. Inspect and Read have different effects. Only a read can return written content. Treat generated narration as roleplay, even after a successful operation.
 
 Each resident sees current fatigue, approximate minutes until exhaustion, the cost of another half hour awake and recovery estimates. Physiology still enforces exhaustion. No fatigue threshold chooses voluntary sleep or changes the model's selected action.
+
+## Spontaneous private conversations
+
+After one resident approaches another, speakers alternate while both stay present, awake and engaged. Each new speaker sees the preceding dialogue and independently decides what to do. Movement, sleep, rest or a decision to leave can end the exchange. World settings provide a maximum of 3 to 100 speaker turns per conversation, including the opening turn. The default is 12. Extra replies within a conversation do not schedule extra idle checks.
+
+Admin Activity groups the full private exchange under each related event, including replies recorded as movement or object actions. Filters select events. Expanding one shows the surrounding conversation even when the other speaker is filtered out. Historical conversations are grouped from the existing timeline without rewriting them. The public observer omits dialogue.

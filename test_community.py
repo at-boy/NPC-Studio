@@ -111,7 +111,7 @@ def test_free_turn_private_reply(client, monkeypatch):
         return dict(
             speech="Ready?",
             action="",
-            leave=False,
+            leave=bool(s.get("reply_to")),
             travel="Talk privately to Rowan Flint" if s.get("ambient") else "Stay",
         )
 

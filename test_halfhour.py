@@ -15,7 +15,7 @@ def test_private_replies_count_as_idle_turns(tmp_path, monkeypatch):
 
     async def decide(n, w, people, items, s, *args):
         choice = next((k for k in w["options"] if k.startswith("Talk privately")), "Stay")
-        return dict(travel=choice, speech="Hi", action="", leave=False)
+        return dict(travel=choice, speech="Hi", action="", leave=bool(s.get("reply_to")))
 
     async def skip(*args):
         return dict(keep=[], belief="", narration="")
