@@ -174,6 +174,10 @@ function ancestry(place){
   const chain=[],seen=new Set();
   while(place&&!seen.has(place.id)){
     chain.unshift(place);seen.add(place.id);
+    if(data.world.journeys?.some(j=>j.vehicle===place.id)){
+      chain.unshift({name:place.vehicle==="ship"?"At sea":"On the road"});
+      break;
+    }
     place=data.world.locations.find(p=>p.id===place.parent);
   }
   return chain;

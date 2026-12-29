@@ -19,7 +19,9 @@ def chat(host, username):
 
     identity = {"username": username}
     api("/users", identity)
-    npc = next((n for n in api("/state")["npcs"] if not n["busy"]), None)
+    npc = next(
+        (n for n in api("/state?" + urlencode(identity))["npcs"] if not n["busy"]), None
+    )
     if not npc:
         raise SystemExit("No characters available")
     s = api("/sessions", dict(identity, npcs=[npc["id"]]))

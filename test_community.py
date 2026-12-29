@@ -179,3 +179,21 @@ def test_flexible_npc_can_travel(client, monkeypatch):
     sid = c.post(W + "/admin/think", json={}).json()["id"]
     assert wait(c, sid)["round"] == 1
     assert c.get(W + "/admin/state").json()["world"]["journeys"][0]["actor"] == p["id"]
+
+
+def test_underway_loses_port_events(client, monkeypatch):
+    c = client
+    setup(c)
+    c.post(
+        W + "/admin/world",
+        json={
+            "events": [
+                dict(name="Port bell", location="port", time="00:00", minutes=1440)
+            ]
+        },
+    ).raise_for_status()
+    w = server.worlds["default"]["world"]
+    assert server.scenery.scene(w, "deck")["happening_now"]
+    c.post(W + "/admin/depart", json={"route": "trip"}).raise_for_status()
+    assert not server.scenery.scene(w, "deck")["happening_now"]
+    assert len(server.scenery.scene(w, "deck")["surroundings"]) == 1

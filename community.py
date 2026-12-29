@@ -180,7 +180,11 @@ def enrich(w, scene, location, narrator=False):
     ]
     if narrator:
         for location, item in zip(w["locations"], scene["locations"]):
-            item["inside"] = label(w, location.get("parent", ""))
+            item["inside"] = (
+                ("At sea" if location.get("vehicle") == "ship" else "On the road")
+                if any(j["vehicle"] == location["id"] for j in active(w))
+                else label(w, location.get("parent", ""))
+            )
     return scene
 
 
