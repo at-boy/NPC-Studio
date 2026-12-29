@@ -468,7 +468,7 @@ function showCondition(n){
   const history=(n.sleep_history||[]).slice().reverse().map(h=>`<div><strong>${esc(h.state)}${h.forced?" · Exhaustion":""}${h.interrupted?" · Interrupted":""}</strong>
     <p>${esc(where(h.location))} · Comfort ${esc(h.comfort)}</p><small>${esc(stamp(h.start))} → ${esc(stamp(h.end||h.wake_at))}${h.end?"":" (expected)"}</small></div>`).join("");
   popup(n.name+" · Condition",`<div class="stack"><p>${esc(conditionLine(n))}</p>
-    <div class="inline">${(n.condition?.state||"awake")==="awake"?button("Rest","rest",n.id)+button("Sleep","sleep",n.id):button("Wake up","rise",n.id)}
+    <div class="inline">${(n.condition?.state||"awake")==="awake"?button("Rest","rest",n.id)+button("Sleep","sleep",n.id):n.condition.state==="resting"?button("Finish resting","rise",n.id):""}
     ${n.condition?.state==="sleeping"?button("Reflect on memories","reflect",n.id):""}</div>
     <h3>Sleep history</h3>${history||empty("No recorded sleep yet.")}</div>`);
 }
