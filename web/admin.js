@@ -148,7 +148,7 @@ function activity(body){
   const w=data.world;
   const journeys=(w.journeys||[]).slice().reverse();
   const routes=w.routes||[];
-  const travelling=j=>Date.parse(j.end)>Date.parse(data.local_time);
+  const travelling=j=>!j.arrived;
   const local=value=>new Date(value).toLocaleString(undefined,{timeZone:w.timezone,dateStyle:"medium",timeStyle:"short"});
   body.innerHTML=`
     <section class="card stack">
@@ -162,7 +162,8 @@ function activity(body){
       ${routes.map(r=>{
         const vehicle=w.locations.find(l=>l.id===r.vehicle);
         const underway=journeys.some(j=>j.vehicle===r.vehicle&&travelling(j));
-        const unavailable=underway?"In transit":(vehicle?.parent||"")!==r.origin?"Away from origin":"";
+        const used=r.departure&&w.departures?.[r.id]===r.departure;
+        const unavailable=underway?"In transit":used?"Schedule closed":(vehicle?.parent||"")!==r.origin?"Away from origin":"";
         return `<article class="row lore"><div><h3>${esc(r.name)}</h3>
           <p>${esc(routeLine(r))}</p><small>${esc(stamp(r.departure)||"Manual")} · ${esc(r.hours)} h</small></div>
           ${unavailable?`<span class="tag busy">${unavailable}</span>`:button("Depart now","depart",r.id)}</article>`;
@@ -190,13 +191,14 @@ function routeEditor(id){
   const r=draft.routes.find(entry=>entry.id===id)||{};
   const vehicles=draft.locations.filter(p=>p.vehicle);
   if(!vehicles.length)throw Error("Add a ship or wagon under Locations before creating a route.");
+  const stops=draft.locations.filter(p=>!ancestry(draft.locations,p.id).some(a=>a.vehicle));
   const timescale=r.hours>=24&&r.hours%24===0?24:1;
   popup((id?"Edit":"Add")+" route",`
     ${nameField(r.name)}
     <label>Vehicle<select name="vehicle" required>
     ${vehicles.map(p=>option(p.id,placeName(draft.locations,p.id),r.vehicle)).join("")}</select></label>
-    <div class="grid">${locationSelect(draft.locations,r.origin??vehicles[0].parent,data.world.name,"origin","Origin")}
-    ${locationSelect(draft.locations,r.destination,data.world.name,"destination","Destination")}</div>
+    <div class="grid">${locationSelect(stops,r.origin??vehicles[0].parent,data.world.name,"origin","Origin")}
+    ${locationSelect(stops,r.destination,data.world.name,"destination","Destination")}</div>
     <div class="grid">${field("hours","Duration",(r.hours??1)/timescale,"number","required min=0 step=any")}
     <label>Unit<select name="unit">${option(1,"Hours",timescale)}${option(24,"Days",timescale)}</select></label></div>
     ${field("departure","Scheduled departure · optional",r.departure,"datetime-local","step=60")}
@@ -381,6 +383,7 @@ function showSession(){
   for(const [id,text] of Object.entries(s.partial||{}))lines.push(empty(passport(id)+" · Draft · "+text));
   $("#body").innerHTML=`<div class="inline">${controls.join("")}</div><h2>${esc(sessionName(s))}</h2>
     <p>${s.running?"Running":s.busy?"Thinking…":esc(s.status)} · Round ${s.round}${s.username||s.narrator||s.public?"":" / "+s.max_rounds}${s.narrator?" · Narrated scene":" · Present NPCs · "+esc(s.active.map(passport).join(", ")||"None")}</p>
+    ${s.public&&!s.room?empty("Players present here may observe this conversation in read-only mode."):""}
     ${s.error?empty(s.error):""}
     ${s.offers.map(o=>empty(passport(o.sender)+" → "+passport(o.target)+" · "+quantities(o.give)+" for "+quantities(o.want)+" · "+o.status)).join("")}
     ${lines.reverse().join("")||empty("This transcript is empty.")}`;
@@ -481,7 +484,7 @@ async function command(cmd,id){
         ${locationSelect(data.world.locations,initial,data.world.name)}
         <small>Choose at least two available characters here. After creating a session, step through rounds or run automatically.</small>
         <div id="attendees" class="stack"></div>
-        ${check("public","Public conversation",false)}
+        ${check("public","Public conversation · read-only for players present here",false)}
         ${field("topic","Conversation topic","","area")}${field("max_rounds","Round limit",10,"number","required min=1 max=1000")}`,"sessions","","Create session");
       const picker=$("dialog [name=location]");
       picker.onchange=()=>{
