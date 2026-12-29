@@ -30,9 +30,25 @@ let messageTimer,refreshTimer,painted={};
 const world=()=>$("world").value;
 const api=()=>"/api/v1/worlds/"+encodeURIComponent(world());
 const npc=id=>data.npcs.find(n=>n.id===id);
-const name=id=>id==="narrator"?"World narrator":npc(id)?.name||(id===data.user?.id?data.user.name:id);
+const players=()=>data.user?data.players||[]:[];
+const player=id=>players().find(p=>p.id===id);
+const name=id=>id==="narrator"?"World narrator":npc(id)?.name||player(id)?.name||(id===data.user?.id?data.user.name:id);
 const active=()=>data.sessions.find(s=>s.id===sid);
-const names=s=>s.narrator?"World narrator":s.npcs.map(name).join(", ");
+function companions(s){
+  const ids=s.players||[s.user];
+  return ids.map((id,i)=>({id,name:s.player_names?.[i]||player(id)?.name||s.username||"Player"}))
+    .filter(p=>p.id&&p.id!==data.user?.id);
+}
+function displayName(s,id){
+  return npc(id)?.name||s.npc_names?.[s.npcs.indexOf(id)]||s.messages.find(m=>m.sender===id)?.name||"Character";
+}
+const watchOnly=s=>!!s.public&&!s.room;
+function names(s){
+  if(s.narrator)return "World narrator";
+  if(watchOnly(s))return "Public · "+(s.npcs.map(id=>displayName(s,id)).join(", ")||"Watch only");
+  if(s.public)return "Public chat";
+  return [...companions(s).map(p=>p.name),...s.npcs.map(id=>displayName(s,id))].join(", ")||"Private chat";
+}
 const title=s=>names(s)+(s.status==="open"?" · Active":"");
 function error(err){
   const p=$("alert");($("modal").open?$("modal"):document.body).append(p);
@@ -57,7 +73,7 @@ async function refresh(){
     if(seq!==revision)return;
     data=next;render();
   }catch(e){if(seq===revision)error(e)}
-  finally{if(seq===revision)refreshTimer=setTimeout(refresh,active()?.busy?450:2600)}
+  finally{if(seq===revision)refreshTimer=setTimeout(refresh,active()?.busy?450:active()?1400:2600)}
 }
 async function post(path,values={},after=()=>{}){
   if(pending)return;
@@ -101,14 +117,17 @@ $("enter").onsubmit=e=>{
   if(!input)return error(Error("Please enter a username."));
   post("/users",{username:input},u=>{username=u.name||input;painted={}});
 };
-function begin(narrator){
-  const party=narrator?{narrator:true}:{npcs:[...chosen]};
-  post("/sessions",{...party,location:$("location").value},s=>{
+function begin(mode){
+  const party=mode==="public"?{public:true}:mode==="narrator"?{narrator:true}:{
+    npcs:[...chosen].filter(npc),players:[...chosen].filter(player)
+  };
+  post("/sessions",party,s=>{
     sid=s.id;chosen.clear();painted={};$("compose").reset();
   });
 }
-$("begin").onclick=()=>begin(false);
-$("narrate").onclick=()=>begin(true);
+$("begin").onclick=()=>begin("private");
+$("narrate").onclick=()=>begin("narrator");
+$("public").onclick=()=>begin("public");
 const sessionPath=verb=>"/sessions/"+encodeURIComponent(sid)+"/"+verb;
 $("end").onclick=()=>{if(confirm("End this session? Your history will remain available."))post(sessionPath("end"))};
 $("stop").onclick=()=>post(sessionPath("cancel"));
@@ -151,51 +170,132 @@ function sheet(n){
   showModal(n.name,cover(n),el("p",n.description),el("h3","Inventory"),items(n.inventory));
 }
 $("pack").onclick=$("quick").onclick=()=>showModal("My inventory",items(data.user.inventory));
+function ancestry(place){
+  const chain=[],seen=new Set();
+  while(place&&!seen.has(place.id)){
+    chain.unshift(place);seen.add(place.id);
+    if(data.world.journeys?.some(j=>j.vehicle===place.id)){
+      chain.unshift({name:place.vehicle==="ship"?"At sea":"On the road"});
+      break;
+    }
+    place=data.world.locations.find(p=>p.id===place.parent);
+  }
+  return chain;
+}
+function breadcrumb(place){
+  return ancestry(place).map(p=>p.name).join(" › ");
+}
+const here=()=>data.user?.location||"";
+const locate=id=>(data.world?.locations||[]).find(p=>p.id===id);
+const placeName=id=>id?locate(id)?.name||"Location":data.world?.name;
+const minutes=hours=>Math.round(hours*60);
+function duration(hours){
+  const m=minutes(hours);
+  if(!m)return "under a minute";
+  return [m>=60?Math.floor(m/60)+"h":"",m%60?m%60+"m":""].filter(Boolean).join(" ");
+}
+function localTime(stamp){
+  if(!stamp)return "";
+  if(!/(?:Z|[+-]\d\d:\d\d)$/.test(stamp))return stamp.replace("T"," ");
+  try{return new Date(stamp).toLocaleString(undefined,{timeZone:data.world.timezone,dateStyle:"medium",timeStyle:"short"})}
+  catch{return stamp}
+}
 function scene(s){
   const w=data.world||{},places=w.locations||[];
-  const place=s?places.find(p=>s.location?p.id===s.location:p.name===s.location_name):
-    places.find(p=>p.id===$("location").value);
+  const place=s?places.find(p=>s.location?p.id===s.location:p.name===s.location_name):locate(here());
   const title=place?.name||s?.location_name||w.name;
-  const events=(w.events||[]).filter(e=>!e.location||e.location===place?.id||s?.narrator||(!s&&!place));
-  return {w,places,place,title,events};
+  const chain=ancestry(place);
+  const events=(w.events||[]).filter(e=>!e.location||chain.some(p=>p.id===e.location)||s?.narrator||!data.user);
+  return {w,places,place,title,events,chain};
 }
 function sceneDetails(){
-  const {w,place,places,title,events}=scene(active());
+  const {w,places,title,events,chain}=scene(active());
   const info=el("section");info.id="sceneDetails";
-  for(const entry of [place,w]){
-    if(!entry)continue;
+  for(const entry of [...chain.reverse(),w]){
     if(entry.name!==title)info.append(el("h3",entry.name));
     if(entry.description)info.append(el("p",entry.description));
     if(entry.environment)info.append(el("p",entry.environment));
+    if(entry.size)info.append(el("p","Size · "+entry.size));
+    if(entry.distance)info.append(el("p","Distance to "+placeName(entry.parent)+" · "+entry.distance));
   }
-  if(w.timezone){
-    let zone=w.timezone;
-    try{zone=new Date(w.local_time||Date.now()).toLocaleString(undefined,{timeZone:w.timezone})+" · "+zone}catch{}
-    info.append(el("small",zone));
-  }
+  if(w.speed&&w.speed!==1)info.append(el("p","World clock · "+w.speed+"× real time"));
+  if(w.timezone)info.append(el("small",[localTime(w.local_time),w.timezone].filter(Boolean).join(" · ")));
   info.append(el("h3","Happening now"));
   if(!events.length)info.append(el("p","No events are underway."));
   for(const event of events){
     const location=places.find(p=>p.id===event.location);
-    info.append(el("strong",event.name+(location?" · "+location.name:"")));
+    info.append(el("strong",event.name+(location?" · "+breadcrumb(location):"")));
     if(event.description)info.append(el("p",event.description));
   }
   showModal(title,info);
 }
-function drawScene(s){
-  const picker=$("location"),w=data.world||{};
-  $("scene").hidden=!w.name;
-  $("narrate").disabled=!data.user;
-  if(!s&&changed("locations",w.locations||[])){
-    const selected=picker.value;
-    picker.replaceChildren(new Option("No specific location",""));
-    for(const place of w.locations||[])picker.add(new Option(place.name,place.id));
-    if((w.locations||[]).some(p=>p.id===selected))picker.value=selected;
+function options(picker,rows){
+  const previous=picker.value;
+  picker.replaceChildren(...rows.map(([id,label])=>new Option(label,id)));
+  if(rows.some(([id])=>id===previous))picker.value=previous;
+}
+function routeDetail(){
+  const r=data.world.routes?.find(t=>t.id===$("route").value);
+  $("routeDetails").replaceChildren();
+  if(!r)return;
+  $("routeDetails").append(el("p",[
+    placeName(r.vehicle),placeName(r.origin)+" → "+placeName(r.destination),
+    duration(r.hours),r.departure?"Scheduled "+localTime(r.departure):"Departs on request"
+  ].join(" · ")));
+}
+$("route").onchange=routeDetail;
+$("move").onclick=()=>{
+  const location=$("location").value;
+  const open=data.sessions.some(t=>!t.public&&!t.narrator&&t.status==="open");
+  if(open&&!confirm("Move to "+placeName(location)+"? This ends your private chats here."))return;
+  post("/move",{location},()=>{chosen.clear();$("lobby").scrollTop=0});
+};
+$("depart").onclick=()=>{
+  const route=$("route").value;
+  if(confirm("Depart with everyone aboard? "+$("routeDetails").textContent))post("/depart",{route});
+};
+function drawTravel(){
+  const w=data.world||{},herePlace=locate(here());
+  $("travel").hidden=!data.user;
+  if(!data.user){$("journeys").replaceChildren();$("routeDetails").replaceChildren();$("route").replaceChildren();$("location").replaceChildren()}
+  $("public").disabled=$("narrate").disabled=!data.user;
+  $("trail").textContent=data.user?(herePlace?[w.name,...ancestry(herePlace).slice(0,-1).map(p=>p.name)].join(" › "):"World overview"):"New conversation";
+  $("placeName").textContent=data.user?herePlace?.name||w.name:"Choose your company";
+  $("intro").textContent=data.user?(herePlace?.description||herePlace?.environment||w.description||""):
+    "Enter a username to explore the world and meet people nearby.";
+  $("intro").hidden=!$("intro").textContent;
+  if(!data.user)return;
+  if(!changed("travel",[w.locations,w.exits,w.routes,w.journeys,here(),w.timezone]))return;
+  const exits=w.exits||[],routes=w.routes||[];
+  $("exits").hidden=!exits.length;
+  $("routes").hidden=!routes.length;
+  options($("location"),exits.map(id=>{
+    const loc=locate(id),out=herePlace?.parent===id;
+    const prefix=out?"Exit to ":loc?.vehicle?"Board ":"Enter ";
+    const distance=out?herePlace.distance:loc?.distance;
+    return [id,prefix+placeName(id)+(distance?" · "+distance:"")];
+  }));
+  options($("route"),routes.map(r=>[r.id,r.name+" · "+duration(r.hours)]));
+  routeDetail();
+  $("journeys").replaceChildren();
+  for(const j of w.journeys||[]){
+    const aboard=ancestry(herePlace).some(p=>p.id===j.vehicle);
+    if(!aboard&&![j.origin,j.destination].includes(here()))continue;
+    const line=el("p");
+    line.append(el("strong",placeName(j.vehicle)+(aboard?" · Aboard":" · In transit")),el("br"),
+      placeName(j.origin)+" → "+placeName(j.destination),
+      el("br"),"Departed "+localTime(j.start)+" · Arrives "+localTime(j.end));
+    $("journeys").append(line);
   }
+}
+function drawScene(s){
+  const w=data.world||{};
+  $("scene").hidden=!w.name;
+  if(!s)drawTravel();
   const {title,place,events}=scene(s);
-  const detail=place?.environment||place?.description||w.environment||w.description;
+  const detail=place?.environment||w.environment;
   const localEvent=events.find(e=>!e.location||e.location===place?.id);
-  const line=[title,w.local_time?.slice(11,16),localEvent?.name||detail].filter(Boolean).join(" · ");
+  const line=[s?breadcrumb(place)||title:title,w.local_time?.slice(11,16),localEvent?.name||detail].filter(Boolean).join(" · ");
   const label=events.length?events.length+(events.length===1?" event":" events")+" ↗":"Scene details ↗";
   const preview=s?$("currentScene"):$("preview");
   if(changed(preview.id,[line,label])){
@@ -203,31 +303,56 @@ function drawScene(s){
     preview.onclick=sceneDetails;
   }
 }
-$("location").onchange=()=>drawScene();
+function toggle(id){
+  if(chosen.has(id))chosen.delete(id);else chosen.add(id);
+  drawRoster();
+}
+function drawPlayers(){
+  const local=players();
+  const ongoing=data.sessions.filter(s=>s.status==="open"&&(!s.public||watchOnly(s)));
+  $("ongoing").hidden=!ongoing.length;
+  if(changed("ongoing",ongoing.map(s=>[s.id,names(s),s.messages.length]))){
+    $("ongoing").replaceChildren(el("span","Open chats","label"));
+    for(const s of ongoing){
+      const label=names(s)+(s.messages.length?" · "+s.messages.length:"");
+      $("ongoing").append(button(label,()=>visit(s.id)));
+    }
+  }
+  $("players").hidden=!local.length;
+  if(changed("players",[local,[...chosen]])){
+    $("players").replaceChildren(el("span","Players here","label"));
+    for(const p of local){
+      const b=button(p.name+(chosen.has(p.id)?" ✓":""),()=>toggle(p.id));
+      b.prepend(icon("user"));b.setAttribute("aria-pressed",chosen.has(p.id));
+      $("players").append(b);
+    }
+  }
+}
 function drawRoster(){
   const container=$("roster");
-  for(const id of chosen)if(!npc(id)||npc(id).busy)chosen.delete(id);
-  if(changed("roster",data.npcs)){
+  for(const id of chosen)if(!player(id)&&(!npc(id)||npc(id).busy))chosen.delete(id);
+  drawPlayers();
+  $("privateTitle").textContent=data.user?"Private chat":"Characters";
+  $("privateHint").hidden=!data.user;
+  if(changed("roster",[data.npcs,players().length])){
     container.replaceChildren();
     for(const n of data.npcs){
-      const card=el("article","","card"),select=button("",()=>{
-        if(chosen.has(n.id))chosen.delete(n.id);else chosen.add(n.id);
-        drawRoster();
-      },"select");
+      const card=el("article","","card"),select=button("",()=>toggle(n.id),"select");
       select.disabled=n.busy;
       select.append(cover(n),el("strong",n.name),el("p",n.description),el("span","","check"));
       const bottom=el("div");
       bottom.append(el("span",n.busy?"Busy":"Available",n.busy?"busy":"free"),button("Character sheet ↗",()=>sheet(n)));
       card.append(select,bottom);container.append(card);
     }
-    if(!data.npcs.length)container.append(el("p","No characters here yet. An administrator can add them."));
+    if(!data.npcs.length&&!players().length)container.append(el("p","Nobody here yet."));
   }
   data.npcs.forEach((n,i)=>{
     const card=container.children[i],selected=chosen.has(n.id);
     card.classList.toggle("chosen",selected);card.querySelector(".check").textContent=selected?"✓":"";
     card.firstChild.setAttribute("aria-pressed",selected);
   });
-  $("count").textContent=chosen.size&&!data.user?"Enter your username to continue":chosen.size+" selected";
+  $("launch").hidden=!data.user||(!data.npcs.length&&!players().length);
+  $("count").textContent=chosen.size+" selected";
   $("begin").disabled=!chosen.size||!data.user;
 }
 function render(){
@@ -243,32 +368,43 @@ function render(){
     history.replaceChildren();
     for(const t of sessions){
       const link=button("",()=>visit(t.id),sid===t.id?"current":"");
-      const text=el("span",names(t));text.append(el("small",(t.status==="open"?"Active · ":"")+(t.location_name?t.location_name+" · ":"")+new Date(t.updated).toLocaleDateString()));
-      link.append(t.npcs.length===1&&npc(t.npcs[0])?avatar(npc(t.npcs[0])):icon(t.narrator?"book":"bubble"),text);history.append(link);
+      const text=el("span",names(t));text.append(el("small",(!t.public&&!t.narrator?"Private · ":"")+(t.status==="open"?"Active · ":"")+(t.location_name?t.location_name+" · ":"")+new Date(t.updated).toLocaleDateString()));
+      link.append(!t.public&&t.npcs.length===1&&npc(t.npcs[0])?avatar(npc(t.npcs[0])):icon(t.narrator?"book":"bubble"),text);history.append(link);
     }
     if(!sessions.length)history.append(el("p",username?"No conversations yet.":"Enter your username to see past conversations."));
   }
   if(!s){drawRoster();return}
-  if(changed("party",[s.id,s.active,s.status])){
+  if(changed("party",[s.id,s.active,s.departures,s.status,s.npcs,s.players,names(s),data.npcs.map(n=>n.id)])){
     const party=$("party");party.replaceChildren();
     if(s.narrator){const h=el("h2",names(s));h.prepend(icon("book"));party.append(h)}
+    if(s.public){const h=el("h2","Public chat");h.prepend(icon("bubble"));party.append(h)}
+    for(const p of companions(s)){
+      const tag=el("span",p.name,"participant");tag.prepend(icon("user"));party.append(tag);
+    }
     for(const id of s.npcs){
-      const person=button(name(id)+(s.status==="open"&&!s.active.includes(id)?" · Left":""),()=>sheet(npc(id)));
-      if(npc(id))person.prepend(avatar(npc(id)));
+      if(s.public&&(!npc(id)||s.status!=="open"))continue;
+      const left=s.room?Object.hasOwn(s.departures||{},id):!s.active.includes(id);
+      const person=button(displayName(s,id)+(s.status==="open"&&left?" · Left":""),()=>sheet(npc(id)));
+      if(npc(id))person.prepend(avatar(npc(id)));else person.disabled=true;
       party.append(person);
     }
   }
   const ended=s.status!=="open";
-  $("compose").hidden=$("end").hidden=ended;
-  $("trade").hidden=$("action").hidden=!!s.narrator;
+  $("compose").hidden=ended||watchOnly(s);
+  $("end").hidden=ended||!!s.public;
+  $("audience").hidden=!!s.narrator;
+  $("audience").replaceChildren(el("b",s.public?"Public":"Private"),document.createTextNode(
+    watchOnly(s)?" · Watch only. Use public chat to speak here.":s.public?" · Shared with those present here.":" · Visible to participants and admins."));
+  $("action").hidden=!!s.narrator;
+  $("trade").hidden=!!s.narrator||!!s.public||!!companions(s).length||!s.active.length;
   $("speech").placeholder=s.narrator?"Ask about this world…":"Speak to the room…";
   $("trade").disabled=$("send").disabled=s.busy;
-  $("stop").hidden=!s.busy;
+  $("stop").hidden=!s.busy||!!s.public;
   $("state").textContent=s.error|| (ended?"Session ended":s.busy?(s.narrator?"The narrator is writing…":"Waiting for replies…"):"");
   if(!changed("log",[s.id,s.messages,s.offers,s.partial,s.status,s.busy]))return;
   const log=$("log"),scroll=log.scrollHeight-log.scrollTop-log.clientHeight<80||log.dataset.id!==sid;
   log.dataset.id=sid;log.replaceChildren();
-  if(!s.messages.length)log.append(el("p",s.narrator?"Ask about the setting, local events or what you can see around you.":"The room is quiet. Start with a greeting or an action."));
+  if(!s.messages.length)log.append(el("p",ended||watchOnly(s)?"No messages witnessed yet.":s.narrator?"Ask about the setting, local events or what you can see around you.":"The room is quiet. Start with a greeting or an action."));
   for(const m of s.messages){
     const entry=el("article","",m.sender===data.user.id?"mine":"");
     const header=el("header",m.name);
@@ -280,9 +416,9 @@ function render(){
     entry.append(header,lines);log.append(entry);
   }
   for(const [id,speech] of Object.entries(s.partial||{})){
-    const entry=el("article");entry.append(el("header",name(id)+" · Speaking…"),el("div",speech));log.append(entry);
+    const entry=el("article");entry.append(el("header",(id==="narrator"?name(id):displayName(s,id))+" · Speaking…"),el("div",speech));log.append(entry);
   }
-  for(const offer of s.offers)log.append(offerPanel(offer,s));
+  for(const offer of s.offers||[])log.append(offerPanel(offer,s));
   if(scroll)log.scrollTop=log.scrollHeight;
 }
 

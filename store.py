@@ -107,8 +107,9 @@ def documents(data):
     base = "worlds/" + w["id"] + "/"
     files = {
         "world": {
-            k: w[k]
-            for k in ("id", "name", "version", "description", "environment", "timezone")
+            k: v
+            for k, v in w.items()
+            if k not in ("knowledge", "objects", "rules", "locations", "events")
         },
         "log-index": data["logs"],
     }
@@ -127,11 +128,20 @@ def documents(data):
         prefix = f"sessions/{key}/"
         files[prefix + "session"] = {k: v for k, v in s.items() if k != "messages"}
         files[prefix + "transcript"] = s["messages"]
-        if s["user"]:
-            for npc in ["narrator"] if s.get("narrator") else s["npcs"]:
+        for actor in s.get(
+            "witnesses", s.get("players", [s["user"]] if s["user"] else [])
+        ):
+            parties = (
+                ["public"]
+                if s.get("public")
+                else (["narrator"] if s.get("narrator") else s["npcs"] or ["players"])
+            )
+            for npc in parties:
                 end = s["departures"].get(npc)
-                files[f"users/{s['user']}/conversations/{npc}/{key}"] = s["messages"][
-                    :end
+                files[f"users/{actor}/conversations/{npc}/{key}"] = [
+                    {k: v for k, v in m.items() if k != "heard"}
+                    for m in s["messages"][:end]
+                    if not s.get("public") or actor in m.get("heard", [])
                 ]
     for key, record in data["transactions"].items():
         files["transactions/" + key] = record

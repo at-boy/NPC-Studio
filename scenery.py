@@ -123,10 +123,28 @@ def scene(w, location, narrator=False, instant=None):
 
     def describe(item):
         return {
-            k: item[k] for k in ("name", "description", "environment") if item.get(k)
+            k: item[k]
+            for k in (
+                "name",
+                "description",
+                "environment",
+                "size",
+                "distance",
+                "vehicle",
+            )
+            if item.get(k)
         }
 
+    underway = {j["vehicle"] for j in w.get("journeys", []) if not j.get("arrived")}
+    ancestors = []
+    cursor = location
+    while cursor and cursor in places and cursor not in ancestors:
+        ancestors.append(cursor)
+        if cursor in underway:
+            break
+        cursor = places[cursor].get("parent", "")
     result = dict(
+        surroundings=[describe(places[i]) for i in reversed(ancestors[1:])],
         description=w["description"],
         environment=w["environment"],
         local_time=public["local_time"],
@@ -141,7 +159,7 @@ def scene(w, location, narrator=False, instant=None):
                 else "World-wide",
             )
             for e in public["events"]
-            if narrator or not e["location"] or e["location"] == location
+            if narrator or not e["location"] or e["location"] in ancestors
         ],
     )
     if narrator:

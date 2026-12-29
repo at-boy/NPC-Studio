@@ -59,7 +59,7 @@ Use the same username throughout. Usernames are case insensitive. This example n
 ```bash
 base=http://127.0.0.1:8780/api/v1/worlds/default
 curl -fsS --json '{"username":"Robin"}' "$base/users"
-npc=$(curl -fsS "$base/state" | jq -r '[.npcs[] | select(.busy == false)][0].id')
+npc=$(curl -fsS "$base/state?username=Robin" | jq -r '[.npcs[] | select(.busy == false)][0].id')
 session=$(curl -fsS --json "{\"username\":\"Robin\",\"npcs\":[\"$npc\"]}" "$base/sessions" | jq -r .id)
 curl -fsS --json '{"username":"Robin","speech":"Who keeps the lighthouse?","action":"Unfolds a map."}' "$base/sessions/$session/messages"
 curl -fsS "$base/sessions/$session/messages?username=Robin"
@@ -79,14 +79,36 @@ In **Administration → World**, add a public description, optional environmenta
 
 Events describe what is happening during a time window. They can apply everywhere or to a specific location. Enter a date for a single occurrence or leave it empty to repeat daily. Start times use the world time zone (Europe/Copenhagen by default). Duration is elapsed minutes, up to a week. On a clock change, a repeated local time starts once at its first occurrence. A skipped time shifts forward by the size of the gap. Overlapping events appear together. They change the scene available to the model without forcing character actions or altering inventory.
 
-Players select a location before starting a conversation. **Scene details** shows the current environment and events. NPCs receive the world description, their current surroundings and applicable active events. The entire group shares one clock reading per round.
+Players move through the world before starting a conversation. **Scene details** shows the current environment and events. NPCs receive the world description, their current surroundings and applicable active events. The entire group shares one clock reading per round.
 
 **Ask world narrator** starts a separate conversation with no NPC reservation. The narrator receives the world's shared lore, rules, locations, current events and its own recent conversation with that user. It cannot trade, change NPC state or look up private conversations. Its transcript is saved with the user's history and can be inspected by admins. Keep world content concise enough for your model's context window and keep secrets out of public descriptions.
 
-For the API, read the current scene and location IDs from GET /state. Add the optional location ID as the location field when creating a session. To ask the narrator, POST the following body to /sessions and use the returned session ID with the ordinary messages endpoint.
+For the API, read the current scene and location IDs from GET /state. Character chats use the current location. The narrator can also answer questions about an explicitly requested location. To ask the narrator, POST the following body to /sessions and use the returned session ID with the ordinary messages endpoint.
 
 ```json
 {"username":"Robin","narrator":true}
 ```
 
 World settings use POST /admin/world with description, environment, timezone, locations and events. Arrays replace the existing list when supplied. Each location has id, name, description and environment. Each event has id, name, description, location, date, time and minutes. Use empty strings for global location and daily date. IDs may be omitted on new entries and must be retained for later edits.
+
+## Exploring a shared world
+
+Everyone starts at the world root. Create an inn under the world in **World → Locations**. Later you can add a bedroom and choose the inn as its parent. Each step enters a child or returns to the parent. Size and distance are optional descriptions, not travel delays. Characters learn about their immediate place and enclosing environment. Only occupants of the same room can interact directly.
+
+Under **Characters** choose an NPC's starting location and add appointments. A blank date repeats daily. A mandatory appointment moves the NPC at the start of the active window and prevents voluntary movement during it. A flexible entry is given to the model as an intention. If mandatory appointments overlap, the most recently started takes precedence. Entering a different location ends private local conversations. The narrator remains available.
+
+### Ships and wagons
+
+Set the vehicle type on a location. Its parent is the departure stop. Add cabins or a deck as ordinary children. In **World → Routes**, choose the vehicle, starting stop, destination and duration in hours or days. An optional local date and time dispatches it once. Admins can dispatch from **Activity**. Enable players or NPCs on the route to allow them to depart from aboard, including before a scheduled departure. A vehicle cannot contain another vehicle.
+
+While underway, passengers can move among rooms aboard. Nobody can cross the boundary, even by administrative placement or a mandatory appointment. The app retries a blocked appointment while its window remains active. All passengers, including disconnected players, arrive with the vehicle. Times use the world clock. A speed of 1 follows real time, including downtime. Changing speed affects future elapsed time. The server catches up scheduled journeys on startup. It does not generate missed conversations while powered off.
+
+### Conversations and autonomy
+
+Public chat is heard by people present in that location. An arriving player sees new messages. Private chat can include nearby players, NPCs or both. Moving away retains witnessed history. Public NPC meetings convened by an administrator can be watched. Trading uses private character sessions. All conversations are visible to admins. Usernames remain the only sign-in credential and are visible to nearby players, so use a trusted network.
+
+An open player client signals presence by polling the world. Presence expires after 45 seconds. With nobody online in a world, the default is one free NPC turn every 180 real seconds. Set this in **World** or use **Activity → Take one turn**. A character can remain still, move, depart, speak publicly or address another free NPC privately. A private approach allows a bounded reply. Appointments and scheduled journeys run even with background decisions disabled. History and model logs grow with each turn.
+
+### API additions
+
+All paths below are relative to the world API. Use GET /state?username=Robin to refresh presence, inspect local players, NPCs, world.exits and available world.routes. POST /move with username and location, or POST /depart with username and route. An empty location ID is the world root. POST /sessions with username and public set to true to enter the room. For a private group include arrays of other player IDs in players and NPC IDs in npcs. Messages use the original session endpoint.

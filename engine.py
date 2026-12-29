@@ -40,7 +40,7 @@ def _projection(npc, world, people, objects, session):
     pending = [{k: o[k] for k in ("id", "sender", "target", "give", "want")}
                for o in session.get("offers", []) if o["status"] == "pending"
                and npc["id"] in (o["sender"], o["target"])]
-    context = dict(now=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    context = dict(now=world.get("scene",{}).get("local_time") or datetime.now(timezone.utc).isoformat(timespec="seconds"),
                    world={k: world[k] for k in ("name", "knowledge", "scene") if k in world},
                    self=me, participants=participants, topic=session.get("topic", ""),
                    objects=[{k: obj[k] for k in ("id", "name", "description") if k in obj}
@@ -101,6 +101,8 @@ def _decision(raw, schema, pending):
             raise ValueError("Invalid character text")
         value.encode("utf-8")
     result = {k: obj[k] for k in (*_TEXT, "leave", "relationship_id")}
+    if "travel" in props:
+        result["travel"]=obj["travel"]
     result["trade"] = None
     operation = obj["operation"]
     if operation == "none":
@@ -190,8 +192,19 @@ async def _stream(client, url, request, llama, partial, log):
 async def decide(npc, world, people, objects, session, providers, partial, log, *, transport=None):
     """Project a single pre-filtered view and return a validated decision, without applying it."""
     context, others, incoming = _projection(npc, world, people, objects, session)
-    schema = _schema(others, incoming, [obj["id"] for obj in objects])
+    allow_trade=not session.get("public") and len(session.get("players",[]))<=1 and not session.get("ambient")
+    schema = _schema(others, incoming if allow_trade else [], [obj["id"] for obj in objects] if allow_trade else [])
+    moves=world.get("options",{})
+    if moves:
+        context["available_choices"]=list(moves)
+        schema["properties"]["travel"]=_choice(list(moves))
+        schema["required"].append("travel")
+    if "public" in session:context["visibility"]="public" if session.get("public") else "private"
     system = _ROLE + "\nWorld rules: " + world.get("rules", "") + "\nCharacter rules: " + npc.get("rules", "")
+    if moves:
+        system += "\nChoose travel from available_choices. Stay keeps your location. Moving ends your participation. Speak and act at your current location before moving. Flexible appointments are your choice. Only a listed departure can start travel."
+    if session.get("ambient"):
+        system += "\nThis is a free moment. Decide independently what to do, including staying silent. A private conversation choice addresses only that person. Otherwise any speech is public. Do not invent a listener."
     await _generate(npc,providers,context,schema,system,partial,log,transport)
     return _decision(log["response"], schema, context["pending"])
 

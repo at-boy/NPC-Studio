@@ -44,7 +44,21 @@ def create_session(d, body, admin):
     require(
         type(narrator) == bool and not (admin and narrator), "Narrator requires a user"
     )
-    location = text(body.get("location", ""), 80)
+    user = {} if admin else find_user(d, body.get("username"))
+    require(admin or user, "Choose a username first")
+    players = body.get("players", [])
+    require(
+        isinstance(players, list)
+        and all(isinstance(k, str) and k in d["users"] for k in players)
+        and len(set(players)) == len(players)
+        and user.get("id") not in players
+        and not (players and (admin or narrator)),
+        "Select distinct players",
+    )
+    players = ([user["id"]] if user else []) + players
+    public = body.get("public", False)
+    require(type(public) == bool and not (public and narrator), "Invalid session type")
+    location = text(body.get("location", user.get("location", "")), 80)
     label = next(
         (p["name"] for p in d["world"]["locations"] if p["id"] == location), ""
     )
@@ -54,12 +68,20 @@ def create_session(d, body, admin):
         isinstance(ids, list)
         and all(isinstance(i, str) and i in d["npcs"] for i in ids)
         and len(ids) == len(set(ids))
-        and (not ids if narrator else len(ids) > int(admin)),
+        and (
+            not ids
+            if narrator
+            else len(ids) + len(players) >= 2 or (public and not admin)
+        ),
         "Select distinct characters",
     )
     require(not occupied(d).intersection(ids), "A character is already busy", 409)
-    user = {} if admin else find_user(d, body.get("username"))
-    require(admin or user, "Choose a username first")
+    if not narrator:
+        require(
+            all(person(d, i).get("location", "") == location for i in [*ids, *players]),
+            "Everyone must be in the same place",
+            409,
+        )
     cap = body.get("max_rounds", 10) if admin else 0
     require(
         type(cap) == int and (not admin or 1 <= cap <= 1000),
@@ -69,6 +91,8 @@ def create_session(d, body, admin):
         id=uid(),
         user=user.get("id", ""),
         username=user.get("name", ""),
+        public=public,
+        players=players,
         npcs=ids,
         narrator=narrator,
         location=location,
@@ -214,7 +238,7 @@ def apply(d, s, key, decision):
     speech, action = decision["speech"], decision["action"]
     if speech or action:
         message(s, p, speech, action)
-    participants = [i for i in [*s["active"], s["user"]] if i]
+    participants = [*s["active"], *s.get("players", [s["user"]] if s["user"] else [])]
     if decision.get("memory"):
         p["memories"].append(
             dict(
@@ -231,7 +255,7 @@ def apply(d, s, key, decision):
     if rid in participants and rid != key and decision.get("relationship"):
         p["relationships"][rid] = decision["relationship"]
         p.setdefault("relationship_groups", {})[rid] = participants
-    if decision.get("trade"):
+    if decision.get("trade") and not s.get("public") and len(s.get("players", [])) <= 1:
         try:
             d["transactions"][uid()] = trade(d, s, key, decision["trade"])
         except HTTPException as exc:
