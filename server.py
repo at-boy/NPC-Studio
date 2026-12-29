@@ -1,4 +1,4 @@
-import asyncio
+import asyncio, sys, activity, trial
 import base64
 import fcntl
 import hashlib
@@ -36,6 +36,8 @@ from domain import (
 )
 from store import Store, character, documents, founding, new_world, now, read, uid
 
+LAB = os.getenv("STUDIO_TRIAL") == "1"
+COOKIE = "studio_trial" if LAB else "studio"
 WEB = Path(__file__).parent / "web"
 BASE = "/api/v1/worlds"
 W = BASE + "/{wid}"
@@ -80,7 +82,7 @@ def change(value):
 
 def auth(req):
     require(
-        tokens.get(req.cookies.get("studio"), 0) > time(),
+        tokens.get(req.cookies.get(COOKIE), 0) > time(),
         "Sign in as administrator",
         401,
     )
@@ -149,6 +151,16 @@ def relocate(d, p, location, admin=False):
     if old != p["location"]:
         p["revision"] = uid()
         release(d, p["id"])
+        if p["id"] in d["npcs"]:
+            activity.record(
+                d,
+                "Movement",
+                "Relocated to " + activity.place(d["world"], location),
+                "Placement or mandatory appointment",
+                p=p,
+                location=old,
+                destination=location,
+            )
 
 
 def reconcile(d):
@@ -242,6 +254,34 @@ async def review(d, p, section, b):
         d["logs"][log["id"]] = {
             k: log[k] for k in ("id", "npc", "time", "session", "status", "purpose")
         }
+        success = log["status"] == "complete"
+        if section == "reflect":
+            summary = (
+                "Reviewed memories"
+                if log.get("decision", {}).get("reflect")
+                else "Retained memories"
+            )
+            if not success:
+                summary = "Review interrupted"
+            activity.record(
+                d,
+                "Memory review",
+                summary,
+                log["status"],
+                p=p,
+                log=log["id"],
+                failed=not success,
+            )
+        else:
+            activity.record(
+                d,
+                "Home",
+                "Home proposal",
+                log["status"],
+                p=p,
+                log=log["id"],
+                failed=not success,
+            )
         save(d, {f"worlds/{wid}/model-logs/{log['id']}.json": log})
 
 
@@ -254,12 +294,58 @@ async def reflect_once(d, p):
 
 def advance_clock(d):
     w = d["world"]
+    old = len(w["journeys"])
+    underway = {i for i, j in enumerate(w["journeys"]) if not j.get("arrived")}
     changed = roads.tick(w)
+    for i, j in enumerate(w["journeys"]):
+        if i >= old:
+            activity.record(
+                d,
+                "Travel",
+                activity.place(w, j["vehicle"]) + " departed",
+                activity.place(w, j["destination"]),
+                location=j["origin"],
+                destination=j["destination"],
+            )
+        if j.get("arrived") and (i >= old or i in underway):
+            activity.record(
+                d,
+                "Travel",
+                activity.place(w, j["vehicle"]) + " arrived",
+                activity.place(w, j["destination"]),
+                location=j["destination"],
+            )
     for p in d["npcs"].values():
         if p.get("status") == "draft":
             continue
         before = p["location"], available_npc(p)
+        previous = p["condition"]["state"]
         if sleep.advance(w, p):
+            state = p["condition"]["state"]
+            if previous != state:
+                summary = (
+                    "Fell asleep from exhaustion"
+                    if state == "sleeping"
+                    else ("Woke up" if previous == "sleeping" else "Finished resting")
+                )
+                activity.record(
+                    d,
+                    "Rest" if previous == "resting" else "Sleep",
+                    summary,
+                    f"Fatigue {p['condition']['fatigue']:.0f}%",
+                    p=p,
+                    location=before[0],
+                    destination=p["location"],
+                )
+            elif before[0] != p["location"]:
+                activity.record(
+                    d,
+                    "Movement",
+                    "Returned home after arrival",
+                    p=p,
+                    location=before[0],
+                    destination=p["location"],
+                )
             changed = True
             if before != (p["location"], available_npc(p)):
                 p["revision"] = uid()
@@ -279,13 +365,16 @@ def advance_clock(d):
         save(d)
 
 
-def think(d):
+def think(d, actor=None):
     w = d["world"]
     busy = occupied(d)
     free = [
         p
         for p in d["npcs"].values()
-        if available_npc(p) and p["id"] not in busy and p["id"] not in reviews
+        if available_npc(p)
+        and p["id"] not in busy
+        and p["id"] not in reviews
+        and (not actor or p["id"] == actor)
     ]
     require(free, "No free NPCs", 409)
     p = min(free, key=lambda n: n.get("last_free_turn", ""))
@@ -366,6 +455,16 @@ async def cleanup():
 async def lifespan(app):
     global db, worlds, providers
     root = Path(os.getenv("STUDIO_DATA", "data"))
+    # Check before startup recovery or migrations can write to a mistaken mount.
+    if LAB:
+        manifests = list(root.glob("worlds/*/world.json"))
+        if manifests != [root / "worlds/default/world.json"]:
+            raise RuntimeError("Use a prepared observation copy")
+        source = read(manifests[0])
+        if not source.get("experiment") or source.get("speed") != 0:
+            raise RuntimeError("Refusing to run an experiment on regular world data")
+    elif any(read(path).get("experiment") for path in root.glob("worlds/*/world.json")):
+        raise RuntimeError("An observation copy requires STUDIO_TRIAL=1")
     root.mkdir(exist_ok=True, parents=True)
     lock = (root / ".writer.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -394,7 +493,17 @@ async def lifespan(app):
         save(d)
     db.commit({"config/providers.json": providers})
     expire()
-    worker = asyncio.create_task(cleanup())
+    if LAB:
+        assert (
+            set(worlds) == {"default"}
+            and worlds["default"]["world"]["speed"] == 0
+            and "experiment" in worlds["default"]["world"]
+        )
+        worker = asyncio.create_task(
+            trial.run(worlds["default"], sys.modules[__name__])
+        )
+    else:
+        worker = asyncio.create_task(cleanup())
     yield
     jobs = [worker, *tasks.values(), *background]
     for job in jobs:
@@ -409,6 +518,17 @@ app.mount("/static", StaticFiles(directory=WEB))
 
 @app.middleware("http")
 async def boundary(request: Request, call_next):
+    if LAB and request.url.path.startswith("/api/"):
+        path = request.url.path
+        allowed = (
+            request.method == "GET"
+            and (path == BASE or path.startswith(BASE + "/default/admin/"))
+        ) or (
+            request.method == "POST"
+            and path in ("/api/v1/admin/login", "/api/v1/admin/logout")
+        )
+        if not allowed:
+            return JSONResponse({"detail": "Read-only observation world"}, 403)
     if request.url.path.startswith("/api/"):
         origin = request.headers.get("origin")
         if origin and origin != str(request.base_url).rstrip("/"):
@@ -423,15 +543,30 @@ async def boundary(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    if request.url.path in ("/", "/admin"):
+    if request.url.path in ("/", "/admin", "/watch"):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
         )
     return response
 
 
+@app.get("/watch")
+async def watch():
+    require(LAB, "Observation unavailable", 404)
+    return FileResponse(WEB / "watch.html")
+
+
+@app.get("/watch/state")
+async def watch_state():
+    require(LAB, "Observation unavailable", 404)
+    d = worlds["default"]
+    return activity.snapshot(d, occupied(d) | set(reviews))
+
+
 @app.get("/")
 async def home():
+    if LAB:
+        return FileResponse(WEB / "watch.html")
     return FileResponse(WEB / "index.html")
 
 
@@ -443,8 +578,8 @@ async def dashboard():
 @app.post("/api/v1/admin/{operation}")
 async def credentials(operation: str, b: dict, req: Request, response: Response):
     if operation == "logout":
-        tokens.pop(req.cookies.get("studio"), None)
-        response.delete_cookie("studio")
+        tokens.pop(req.cookies.get(COOKIE), None)
+        response.delete_cookie(COOKIE)
         return {}
     value = text(b.get("password"), 256, True)
     if operation == "login":
@@ -460,15 +595,13 @@ async def credentials(operation: str, b: dict, req: Request, response: Response)
         auth(req)
         require(len(value) >= 10, "Use at least ten characters")
         change(value)
-        response.delete_cookie("studio")
+        response.delete_cookie(COOKIE)
         return {}
     else:
         require(False, "Unknown operation", 404)
     token = secrets.token_urlsafe(32)
     tokens[token] = time() + 43200
-    response.set_cookie(
-        "studio", token, httponly=True, samesite="strict", max_age=43200
-    )
+    response.set_cookie(COOKIE, token, httponly=True, samesite="strict", max_age=43200)
     return {}
 
 
@@ -542,6 +675,7 @@ async def manage(wid: str, req: Request):
     busy = occupied(d)
     return dict(
         world=d["world"],
+        timeline=d.get("timeline", []),
         local_time=scenery.current(d["world"], roads.world_now(d["world"]))[
             "local_time"
         ],
@@ -693,7 +827,17 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         if section == "condition":
             require(p["status"] == "released", "Release this resident first")
             require(b.get("mode") in ("rest", "sleep", "rise"), "Invalid rest action")
+            previous = p["location"]
             life.apply(d, p, {}, b["mode"], "", {})
+            activity.record(
+                d,
+                "Sleep" if b["mode"] == "sleep" else "Rest",
+                "Admin · " + b["mode"],
+                p["condition"]["state"],
+                p=p,
+                location=previous,
+                destination=p["location"],
+            )
             result = p["condition"]
         elif section == "reject":
             p["proposal"] = None
@@ -725,6 +869,14 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         relocate(d, actor, b.get("location"), True)
     elif section == "depart":
         result = roads.depart(w, b.get("route"), None, "admin")
+        activity.record(
+            d,
+            "Travel",
+            activity.place(w, result["vehicle"]) + " departed",
+            "Admin departure",
+            location=result["origin"],
+            destination=result["destination"],
+        )
     elif section == "think":
         return think(d)
     elif section == "npcs":
@@ -857,7 +1009,17 @@ async def visit(wid: str, b: dict):
             "Wait for this round to finish",
             409,
         )
+        before = u["location"]
         estate.accept(d, u)
+        activity.record(
+            d,
+            "Visit",
+            "Invitation accepted",
+            u["name"] + " entered the home",
+            p=d["npcs"][host],
+            location=before,
+            destination=u["location"],
+        )
         release(d, host)
         release(d, u["id"])
     else:
@@ -878,6 +1040,7 @@ async def wake(wid: str, b: dict):
         409,
     )
     sleep.wake(d["world"], p)
+    activity.record(d, "Sleep", "Crew member awakened", "Awakened by " + u["name"], p=p)
     p["revision"] = uid()
     save(d)
     return dict(awake=True)
@@ -905,6 +1068,14 @@ async def move(wid: str, b: dict):
 async def depart(wid: str, b: dict):
     d = get(wid)
     result = roads.depart(d["world"], b.get("route"), player(d, b), "player")
+    activity.record(
+        d,
+        "Travel",
+        activity.place(d["world"], result["vehicle"]) + " departed",
+        "Player departure",
+        location=result["origin"],
+        destination=result["destination"],
+    )
     save(d)
     return result
 
@@ -977,7 +1148,7 @@ def inputs(d, s, key, instant=None):
             stamps = [
                 old["messages"][old["departures"][who] - 1]["time"]
                 for who in (key, i)
-                if who in old["departures"]
+                if 0 < old["departures"].get(who, 0) <= len(old["messages"])
             ]
             met = max(met, min(stamps, default=old["updated"]))
         people.append(
@@ -1090,6 +1261,18 @@ async def generate(wid, sid):
                     extra[f"worlds/{wid}/model-logs/{lid}.json"] = log
                 save(d, extra)
             if not all(choices):
+                for i, l in logs.items():
+                    activity.record(
+                        d,
+                        "Error",
+                        "Round not committed",
+                        l["status"],
+                        p=d["npcs"].get(i),
+                        location=s["location"],
+                        session=sid,
+                        log=l["id"],
+                        failed=True,
+                    )
                 if s.get("room"):
                     s["active"] = []
                 if s.get("ambient") or s.get("reply_to"):
@@ -1110,15 +1293,18 @@ async def generate(wid, sid):
                     )
                     continue
                 op, target = choice["selected"]
+                problem = ""
                 p = d["npcs"][key]
                 p["object_cursor"] = p.get("object_cursor", 0) + sum(
                     op == "item" for op, _ in inputs_menu[key].values()
                 )
+                start = p["location"]
                 p.pop("observation", None)
                 sleep.contact(d["world"], p, [*s["players"], *s["active"]])
                 try:
                     life.apply(d, p, s, op, target, choice)
                 except HTTPException as error:
+                    problem = str(error.detail)
                     choice["trade"] = None
                     p["observation"] = dict(
                         text=str(error.detail), group=[*s["players"], *s["active"]]
@@ -1132,6 +1318,17 @@ async def generate(wid, sid):
                         or d["npcs"][target]["location"] != p["location"]
                     ):
                         s["error"] = "Private conversation partner no longer available"
+                        activity.result(
+                            d,
+                            p,
+                            s,
+                            dict(
+                                selected=choice["selected"], travel=choice.get("travel")
+                            ),
+                            start,
+                            logs[key]["id"],
+                            s["error"],
+                        )
                         continue
                     s["active"].append(target)
                     s["npcs"].append(target)
@@ -1150,10 +1347,12 @@ async def generate(wid, sid):
                             roads.move(d["world"], p, target)
                             choice["leave"] = True
                     except HTTPException as error:
+                        problem = str(error.detail)
                         message(
                             s, dict(id="system", name="Travel"), action=error.detail
                         )
                 apply(d, s, key, choice)
+                activity.result(d, p, s, choice, start, logs[key]["id"], problem)
                 d["npcs"][key]["revision"] = uid()
             town.record(d, s, before)
             for key, choice in zip(ids, choices):
@@ -1193,6 +1392,15 @@ async def generate(wid, sid):
         if s.get("ambient") or s.get("reply_to"):
             end(s)
         s["error"] = "Round interrupted. Check server logs."
+        activity.record(
+            d,
+            "Error",
+            "Round interrupted",
+            s["error"],
+            location=s["location"],
+            session=sid,
+            failed=True,
+        )
         save(d)
     finally:
         streams.pop(sid, None)

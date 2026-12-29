@@ -4,7 +4,7 @@ const studio=$("#studio"), page=$("#page"), modal=$("#modal"), alertBox=$("#aler
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const when=t=>t?new Date(t).toLocaleString():"";
 const prefix="/api/v1/";
-let data, worlds, wid="default", tab="Characters", timer, serial=0, selected="", working=false;
+let data, worlds, wid="default", tab=location.hash==="#activity"?"Activity":"Characters", timer, serial=0, selected="", working=false;
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
@@ -50,7 +50,7 @@ function signedOut(){
   draft=null;
   data=null;
   selected="";
-  tab="Characters";
+  tab=location.hash==="#activity"?"Activity":"Characters";
 }
 async function request(path,body){
   const res=await fetch(path,{cache:"no-store",...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
@@ -78,6 +78,13 @@ async function load(poll=false){
   data=snapshot;
   if(poll){
     if(tab==="Sessions"&&selected&&!modal.open)showSession();
+    if(tab==="Activity"&&!modal.open&&$("#timeline")){
+      const clock=$("#world-clock");
+      if(!clock.contains(document.activeElement))clock.innerHTML=clockPanel();
+      $("#timeline").refresh();
+      const transit=$("#transit");
+      if(!transit.contains(document.activeElement))transit.innerHTML=travelPanel();
+    }
     return;
   }
   $("#gate").hidden=true;
@@ -146,19 +153,149 @@ const check=(key,label,value)=>`<label class="inline"><input name="${key}" type=
 const where=(id,w=data.world)=>id?placeName(w.locations||[],id)||"Former location":w.name||data.world.name;
 const routeLine=(r,w=data.world)=>[where(r.vehicle,w),where(r.origin,w)+" → "+where(r.destination,w)].join(" · ");
 const stamp=time=>String(time||"").replace("T"," ").slice(0,16);
+function clockPanel(){
+  const w=data.world, run=w.experiment;
+  const time=`<div><p class="eyebrow">World time · ${esc(w.name)}</p><h2>${esc(stamp(data.local_time))}</h2><small>${esc(w.timezone)}</small></div>`;
+  if(run){
+    const hours=Math.min(run.hours,run.duration);
+    const day=Math.min(Math.floor(hours/24)+1,Math.ceil(run.duration/24));
+    return `<div class="row">${time}<span class="tag">${esc(run.status)}</span></div>
+      <div class="row"><strong>Day ${day} of ${Math.ceil(run.duration/24)}</strong>
+        <span>${esc(hours)} of ${esc(run.duration)} world hours</span></div>
+      <progress aria-label="Experiment progress" value="${esc(hours)}" max="${esc(run.duration)}"></progress>
+      <small>Read-only experiment · Decisions every ${esc(run.step)} world hours</small>`;
+  }
+  return `<div class="row">${time}${button("Take one turn","think","","primary")}</div>
+    <p>${esc(w.speed??1)}× real time · ${w.autonomous!==false?"Autonomous decisions every "+esc(w.interval??180)+" real seconds.":"Autonomous decisions paused."}
+    <small>Change the pace in World.</small></p>`;
+}
+
+function eventPlace(id){
+  return id?(data.world.locations.find(x=>x.id===id)?.name||"Former location"):(data.world.experiment?"Town Square":data.world.name);
+}
+function eventCard(e){
+  const destination=e.destination!=null&&e.destination!==e.location?" → "+eventPlace(e.destination):"";
+  return `<details class="event" data-event="${esc(e.id)}">
+    <summary>
+      <time datetime="${esc(e.at)}">${esc(stamp(e.at).slice(11))}</time>
+      <span class="event-description">
+        <span class="inline"><strong>${esc(e.npc?passport(e.npc):"World")}</strong><span class="tag">${esc(e.kind)}</span></span>
+        <span>${esc(e.summary)}</span>
+        <small>${esc(eventPlace(e.location)+destination)}</small>
+      </span>
+    </summary>
+    <div class="event-detail">
+      <strong class="eyebrow">Outcome</strong>
+      <p>${esc(e.outcome||"No outcome recorded.")}</p>
+      ${e.log?button("View model exchange","log",e.log):""}
+    </div>
+  </details>`;
+}
+
+function timelinePanel(){
+  const people=data.npcs.map(n=>`<label><input type="checkbox" name="actor" value="${esc(n.id)}">${esc(n.name)}</label>`).join("");
+  const places=ordered(data.world.locations).map(l=>option(l.id,eventPlace(l.id))).join("");
+  return `<section class="stack" id="timeline">
+    <div class="row"><h2>Activity timeline</h2><small id="timeline-count" role="status"></small></div>
+    <details id="timeline-filters">
+      <summary>Filter timeline <span class="hint" id="timeline-active"></span></summary>
+      <div class="stack">
+      <div class="row"><strong>Characters</strong><button type="button" id="timeline-reset">Clear filters</button></div>
+      <div class="actors">${people||"<small>No characters yet.</small>"}</div>
+      <div class="timeline-fields">
+        <label>Location<select id="timeline-place"><option value="*">All locations</option>${option("",eventPlace(""))}${places}</select></label>
+        <label>Activity type<select id="timeline-type"><option value="">All activities</option></select></label>
+        <label>From date<input type="date" id="timeline-start"></label>
+        <label>To date<input type="date" id="timeline-end"></label>
+      </div>
+      <small>World dates are inclusive. Select one or more characters, or leave all clear to include everyone.</small>
+      </div>
+    </details>
+    <button type="button" hidden id="timeline-new">Show new activity</button>
+    <div id="timeline-events"></div>
+    <button type="button" hidden id="timeline-more">Show older activity</button>
+  </section>`;
+}
+
+function setupTimeline(){
+  const filters=$("#timeline-filters"), list=$("#timeline-events"), more=$("#timeline-more"), latest=$("#timeline-new");
+  const place=$("#timeline-place"), type=$("#timeline-type"), from=$("#timeline-start"), to=$("#timeline-end");
+  filters.open=window.matchMedia("(min-width:801px)").matches;
+  let limit=40, rendered="";
+  function update(poll=false){
+    const rows=data.timeline||[];
+    const known=new Set(Array.from(type.options,o=>o.value));
+    for(const kind of new Set(rows.map(e=>e.kind))){
+      if(!known.has(kind))type.add(new Option(kind,kind));
+    }
+    const actors=new Set(Array.from(filters.querySelectorAll("input:checked"),i=>i.value));
+    const invalid=from.value&&to.value&&from.value>to.value;
+    const matches=rows.filter(e=>
+      (!actors.size||actors.has(e.npc))&&(!type.value||type.value===e.kind)&&
+      (place.value==="*"||place.value===e.location||place.value===e.destination)&&
+      (!from.value||e.at.slice(0,10)>=from.value)&&(!to.value||e.at.slice(0,10)<=to.value)
+    ).reverse().sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+    const visible=matches.slice(0,limit);
+    const signature=JSON.stringify(visible);
+    const chosen=actors.size+[type.value,place.value!=="*",from.value,to.value].filter(Boolean).length;
+    $("#timeline-active").textContent=chosen?" · "+chosen+" selected":"";
+    $("#timeline-count").textContent=matches.length+" of "+rows.length+" events";
+    // Keep an expanded record, keyboard focus and the reader's scroll position stable.
+    if(poll&&signature===rendered)return;
+    if(poll&&(list.querySelector("details[open]")||list.contains(document.activeElement)||list.getBoundingClientRect().top<0)){
+      latest.hidden=false;return;
+    }
+    latest.hidden=true;
+    rendered=signature;
+    const old=new Map(Array.from(list.querySelectorAll("details"),el=>[el.dataset.event,el]));
+    const fragment=document.createDocumentFragment();
+    let date="";
+    for(const e of visible){
+      if(date!==e.at.slice(0,10)){
+        date=e.at.slice(0,10);
+        const heading=document.createElement("h3");
+        heading.textContent=date;
+        fragment.append(heading);
+      }
+      const node=old.get(e.id);
+      if(node&&node.dataset.record===JSON.stringify(e))fragment.append(node);
+      else{
+        const template=document.createElement("template");
+        template.innerHTML=eventCard(e);
+        const card=template.content.firstElementChild;
+        card.dataset.record=JSON.stringify(e);
+        fragment.append(card);
+      }
+    }
+    list.replaceChildren(fragment);
+    if(!matches.length)list.innerHTML=empty(invalid?"Choose an end date on or after the start date.":rows.length?"No events match these filters.":"Waiting for the first recorded event.");
+    more.hidden=matches.length<=limit;
+  }
+  filters.onchange=()=>{limit=40;update()};
+  $("#timeline-reset").onclick=()=>{
+    filters.querySelectorAll("input[type=checkbox]").forEach(i=>i.checked=false);
+    place.value="*";type.value=from.value=to.value="";
+    filters.onchange();
+  };
+  latest.onclick=()=>update();
+  more.onclick=()=>{limit+=40;update()};
+  update();
+  $("#timeline").refresh=()=>update(true);
+}
+
 function activity(body){
+  body.innerHTML=`<section id="world-clock" class="card stack">${clockPanel()}</section>
+    ${timelinePanel()}<div id="transit" class="stack">${travelPanel()}</div>`;
+  setupTimeline();
+}
+
+function travelPanel(){
   const w=data.world;
   const journeys=(w.journeys||[]).slice().reverse();
   const routes=w.routes||[];
   const travelling=j=>!j.arrived;
   const local=value=>new Date(value).toLocaleString(undefined,{timeZone:w.timezone,dateStyle:"medium",timeStyle:"short"});
-  body.innerHTML=`
-    <section class="card stack">
-      <div class="row"><div><p class="eyebrow">World time · ${esc(w.name)}</p><h2>${esc(stamp(data.local_time))}</h2>
-      <small>${esc(w.timezone)} · ${esc(w.speed??1)}× real time</small></div>${button("Take one turn","think","","primary")}</div>
-      <p>${w.autonomous!==false?"Autonomous decisions every "+esc(w.interval??180)+" real seconds.":"Autonomous decisions paused."}
-      <small>Change the pace in World. Refresh for current departures and arrivals.</small></p>
-    </section>
+  return `
     <section class="card stack">
       <h2>Departures</h2>
       ${routes.map(r=>{
@@ -168,7 +305,7 @@ function activity(body){
         const unavailable=underway?"In transit":used?"Schedule closed":(vehicle?.parent||"")!==r.origin?"Away from origin":"";
         return `<article class="row lore"><div><h3>${esc(r.name)}</h3>
           <p>${esc(routeLine(r))}</p><small>${esc(stamp(r.departure)||"Manual")} · ${esc(r.hours)} h</small></div>
-          ${unavailable?`<span class="tag busy">${unavailable}</span>`:button("Depart now","depart",r.id)}</article>`;
+          ${unavailable?`<span class="tag busy">${unavailable}</span>`:w.experiment?"":button("Depart now","depart",r.id)}</article>`;
       }).join("")||"<small>Define a ship or wagon and a route in World.</small>"}
     </section>
     <section class="card stack"><h2>Journey history</h2>
@@ -618,7 +755,11 @@ async function command(cmd,id){
     case "routes":return routeEditor(id);
     case "locations":case "events":return editLore(cmd,id);
     case "remove-routes":case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
-    case "tab":if(!canLeave())return;tab=id;selected="";return load();
+    case "tab":
+      if(!canLeave())return;
+      if(id==="Activity"||location.hash==="#activity")
+        history.replaceState(null,"",location.pathname+location.search+(id==="Activity"?"#activity":""));
+      tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
     case "npc":return npcEditor(data.npcs.find(n=>n.id===id));
@@ -789,8 +930,11 @@ $("#logout").onclick=()=>guard(async()=>{
   await request(prefix+"admin/logout",{});
   signedOut();
 });
-setInterval(()=>{
-  if(!working&&!studio.hidden&&!modal.open&&tab==="Sessions"&&selected&&!document.hidden)
-    load(true).catch(err=>toast(err.message,true));
+let polling=false;
+setInterval(async()=>{
+  if(polling||working||studio.hidden||modal.open||document.hidden)return;
+  if(tab!=="Activity"&&!(tab==="Sessions"&&selected))return;
+  polling=true;
+  try{await load(true)}catch(err){toast(err.message,true)}finally{polling=false}
 },1800);
 load().catch(()=>{});

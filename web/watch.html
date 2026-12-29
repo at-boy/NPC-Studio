@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Greyhaven · NPC Studio</title>
+  <link rel="stylesheet" href="/static/watch.css">
+  <script defer src="/static/watch.js"></script>
+</head>
+<body>
+<header>
+  <nav><span>✦ &nbsp; NPC Studio</span><a href="/admin#activity">Admin logs ↗</a></nav>
+  <div class="scene">
+    <svg viewBox="0 0 480 156" aria-hidden="true">
+      <circle cx="314" cy="69" r="52" fill="#edc988"/>
+      <path d="M0 129L86 91 103 97 143 84 207 114 275 96 365 115 452 81 480 89V141H0" fill="#395665"/>
+      <path d="M282 132L328 115 345 112 361 103 396 100 475 126 480 132Z" fill="#0c202f"/>
+      <path d="M363 110L371 46H382L391 110Z" fill="#ffefc8"/>
+      <path d="M367 79L386 71 388 85 365 92Z" fill="#9e5348"/>
+      <path d="M369 46V30H384V46M364 47H389M376 30V17" stroke="#0c202f" stroke-width="4" fill="#ffdf90"/>
+      <path d="M362 32L376 21 390 32Z" fill="#0c202f"/>
+      <path d="M0 131H480M120 144h35m19 5h31m183-10h41m-152 2h54m-22 8h-25M200 37q12-4 17 4q3-10 14-10M153 48q8-1 12 4q3-6 10-6" fill="none" stroke="#edd198" stroke-width="1.5"/>
+      <path d="M183 118H255L244 130H197Z" fill="#102735"/>
+      <path d="M222 63V113H191ZM227 73V113H250Z" fill="#ebdbb7"/>
+    </svg>
+    <div><p id="status" role="status">Connecting</p><h1>Greyhaven</h1><p id="time">Seven-day observation</p></div>
+  </div>
+  <section><div class="row"><strong id="day"></strong><span id="hours"></span></div>
+    <progress id="progress" aria-label="World hours elapsed" value="0" max="168"></progress>
+  </section>
+</header>
+<main>
+  <aside>
+    <h2>Residents</h2><p>Select one or more to filter activity.</p>
+    <div id="roster"></div>
+  </aside>
+  <section>
+    <div class="row"><h2>Activity</h2><button id="clear">Clear filters</button></div>
+    <div class="filters">
+      <select id="place" aria-label="Location"></select>
+      <select id="kind" aria-label="Activity type"></select>
+      <select id="date" aria-label="World date"></select>
+    </div>
+    <p id="count"></p>
+    <div id="feed"></div>
+    <button id="more" hidden>Show older activity</button>
+  </section>
+</main>
+</body>
+</html>

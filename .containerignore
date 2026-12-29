@@ -14,3 +14,5 @@
 !life.py
 !web/
 !web/**
+!activity.py
+!trial.py
