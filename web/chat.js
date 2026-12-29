@@ -61,11 +61,17 @@ async function refresh(){
 async function post(path,values={},after=()=>{}){
   if(pending)return;
   pending=true;$("world").disabled=true;revision++;clearTimeout(refreshTimer);
+  const title=$("send").textContent;
+  if(path.endsWith("/messages")){$("send").textContent="Sending…";$("send").disabled=true}
   try{
     const result=await request(api()+path,{username,...values});
     after(result);
   }catch(e){error(e)}
-  finally{pending=false;$("world").disabled=false;await refresh()}
+  finally{
+    await refresh();
+    pending=false;$("world").disabled=false;
+    $("send").textContent=title;$("send").disabled=!!active()?.busy;
+  }
 }
 function drawer(show){$("rail").classList.toggle("open",show);$("shade").hidden=!show}
 $("show").onclick=()=>drawer(true);
@@ -78,7 +84,9 @@ function visit(id=""){
 $("new").onclick=$("back").onclick=()=>visit();
 function signOut(){
   if(pending)return;
-  username="";data={...data,user:null,sessions:[]};$("enter").reset();visit();
+  username="";data={...data,user:null,sessions:[]};
+  for(const key of ["party","log","state","heading","content"])$(key).replaceChildren();
+  $("alert").hidden=true;$("enter").reset();visit();
   $("lobby").scrollTop=0;$("username").focus();
 }
 $("identity").onclick=signOut;
@@ -88,7 +96,8 @@ $("world").onchange=()=>{
 $("enter").onsubmit=e=>{
   e.preventDefault();
   const input=$("username").value.trim();
-  if(input)post("/users",{username:input},u=>{username=u.name||input;painted={}});
+  if(!input)return error(Error("Please enter a username."));
+  post("/users",{username:input},u=>{username=u.name||input;painted={}});
 };
 $("begin").onclick=()=>post("/sessions",{npcs:[...chosen]},s=>{sid=s.id;chosen.clear();painted={};$("compose").reset()});
 const sessionPath=verb=>"/sessions/"+encodeURIComponent(sid)+"/"+verb;
@@ -109,6 +118,9 @@ function cover(n){
     pic.onerror=()=>frame.textContent=n.name.slice(0,1);
   }else frame.textContent=n.name.slice(0,1);
   return frame;
+}
+function avatar(n){
+  const frame=cover(n);frame.className="portrait";return frame;
 }
 function showModal(heading,...nodes){
   $("heading").textContent=heading;$("content").replaceChildren(...nodes);
@@ -169,14 +181,18 @@ function render(){
     for(const t of sessions){
       const link=button("",()=>visit(t.id),sid===t.id?"current":"");
       const text=el("span",names(t));text.append(el("small",(t.status==="open"?"Active · ":"")+new Date(t.updated).toLocaleDateString()));
-      link.append(icon("bubble"),text);history.append(link);
+      link.append(t.npcs.length===1&&npc(t.npcs[0])?avatar(npc(t.npcs[0])):icon("bubble"),text);history.append(link);
     }
     if(!sessions.length)history.append(el("p",username?"No conversations yet.":"Enter your username to see past conversations."));
   }
   if(!s){drawRoster();return}
   if(changed("party",[s.id,s.active,s.status])){
     const party=$("party");party.replaceChildren();
-    s.npcs.forEach(id=>party.append(button(name(id)+(s.status==="open"&&!s.active.includes(id)?" · Left":""),()=>sheet(npc(id)))));
+    for(const id of s.npcs){
+      const person=button(name(id)+(s.status==="open"&&!s.active.includes(id)?" · Left":""),()=>sheet(npc(id)));
+      if(npc(id))person.prepend(avatar(npc(id)));
+      party.append(person);
+    }
   }
   const ended=s.status!=="open";
   $("compose").hidden=$("end").hidden=ended;
@@ -190,6 +206,7 @@ function render(){
   for(const m of s.messages){
     const entry=el("article","",m.sender===data.user.id?"mine":"");
     const header=el("header",m.name);
+    if(npc(m.sender))header.prepend(avatar(npc(m.sender)));
     header.append(el("time",new Date(m.time).toLocaleString()));
     const lines=el("div");
     if(m.action)lines.append(el("em",m.action));
