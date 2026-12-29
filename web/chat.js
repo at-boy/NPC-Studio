@@ -1,6 +1,8 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const paths={
+  search:"M10 3a7 7 0 1 1 0 14 7 7 0 1 1 0-14M15 15l6 6",
+  gem:"M3 9l5-6h8l5 6-9 12L3 9H21M9 9l3 12 3-12-3-6-3 6",
   book:"M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15",
   menu:"M3 5h18M3 12h18M3 19h18",
   back:"M20 12H4l7-7M4 12l7 7",
@@ -101,7 +103,7 @@ function visit(id=""){
 $("new").onclick=$("back").onclick=()=>visit();
 function signOut(){
   if(pending)return;
-  username="";data={...data,user:null,sessions:[]};
+  username="";data={...data,user:null,sessions:[],actions:{},items:[]};
   for(const key of ["party","log","state","heading","content","currentScene"])$(key).replaceChildren();
   $("alert").hidden=true;$("enter").reset();visit();
   $("lobby").scrollTop=0;$("username").focus();
@@ -169,7 +171,190 @@ function items(stock){
 function sheet(n){
   showModal(n.name,cover(n),el("p",n.description),el("h3","Inventory"),items(n.inventory));
 }
-$("pack").onclick=$("quick").onclick=()=>showModal("My inventory",items(data.user.inventory));
+// The server supplies the exact menu for this person at this location.
+// Keep document contents in this panel only, never in the conversation log.
+const goods=()=>data.items||[];
+const object=id=>goods().find(x=>x.id===id);
+const caption=x=>x.title||x.name;
+const actions=id=>Object.entries(data.actions||{}).filter(([,body])=>body.id===id);
+let panel=null;
+function containers(item){
+  const chain=[],seen=new Set();
+  while(item&&!seen.has(item.id)){
+    chain.unshift(item);seen.add(item.id);
+    item=item.holder.startsWith("item:")?object(item.holder.slice(5)):null;
+  }
+  return chain;
+}
+function carried(item){
+  return containers(item)[0].holder==="person:"+data.user.id;
+}
+function details(x){
+  const tags=[x.title&&x.name,x.container&&(x.open?"Open":"Closed"),
+    x.unique&&"Unique",x.writable&&"Document",x.consumable&&"Consumable",!x.portable&&"Fixture",
+    x.owner&&(x.owner===data.user.id?"Yours":"Owned"),x.visibility!=="visible"&&x.visibility];
+  return tags.filter(Boolean).join(" · ");
+}
+function chooseView(tab,id=""){
+  panel={tab,id,context:here()};
+  showModal("Objects",el("section","","goods"));
+  drawGoods(true);
+}
+$("nearby").onclick=$("around").onclick=()=>chooseView("place");
+$("pack").onclick=$("quick").onclick=()=>{drawer(false);chooseView("bag")};
+$("modal").addEventListener("close",()=>{
+  panel=null;
+  $("content").replaceChildren();
+});
+function itemButton(x){
+  const b=button("",()=>chooseView(carried(x)?"bag":"place",x.id),"object");
+  b.prepend(icon(x.writable?"book":x.container?"pack":"gem"));
+  const label=el("span");label.append(el("strong",caption(x)));
+  const nested=containers(x).slice(0,-1).map(caption);
+  label.append(el("small",[...nested,details(x)].filter(Boolean).join(" › ")));
+  b.append(label,el("b","›"));return b;
+}
+function runAction(label,body,text){
+  if(pending)return;
+  if(JSON.stringify(data.actions?.[label])!==JSON.stringify(body)){
+    error(Error("This action changed. Check the current options."));return;
+  }
+  const item=object(body.id);
+  if(body.op==="give"&&!confirm(label+"? You will transfer ownership."))return;
+  if(body.op==="use"&&item?.consumable&&!confirm("Consume "+caption(item)+"?"))return;
+  const previous=panel;
+  if(panel)panel.result=null;
+  post("/interact",text===undefined?body:{...body,text},result=>{
+    if(panel!==previous)return;
+    panel.result=result;panel.editor=null;
+    if(["give","deposit","withdraw"].includes(body.op))panel.id="";
+    if(body.op==="deposit")panel.tab="place";
+    if(body.op==="withdraw")panel.tab="bag";
+    delete painted.goods;
+  });
+}
+function editDocument(label,body){
+  const editor=el("form","","writing"),area=el("textarea");
+  area.rows=6;area.maxLength=16000;area.required=true;area.placeholder="Write an entry…";
+  area.setAttribute("aria-label","Document entry");
+  const save=el("button",body.op==="append"?"Append entry":"Save entry","primary");
+  const note=el("small","Your name is recorded. Anyone with access to the document can read the entry.");
+  const cancel=button("Cancel",()=>{panel.editor=null;drawGoods(true)});
+  editor.append(el("h3",label),area,note,cancel,save);
+  editor.onsubmit=e=>{
+    e.preventDefault();
+    if(area.value.trim())runAction(label,body,area.value);
+  };
+  panel.editor={node:editor,save,note,label,body};
+  panel.result=null;drawGoods(true);area.focus();
+}
+function actionButton(label,body){
+  const write=["write","append"].includes(body.op);
+  return button(label,()=>write?editDocument(label,body):runAction(label,body),"tool");
+}
+function drawGoods(force=false){
+  if(!panel||!$("modal").open)return;
+  if(!data.user||panel.context!==here()){
+    $("modal").close();return;
+  }
+  const {id,result,editor}=panel;
+  if(editor&&!force){
+    const stale=JSON.stringify(data.actions?.[editor.label])!==JSON.stringify(editor.body);
+    editor.save.disabled=stale;
+    editor.note.textContent=stale?"This document changed or moved. Copy your draft before leaving.":
+      "Your name is recorded. Anyone with access to the document can read the entry.";
+    return;
+  }
+  if(!force&&!changed("goods",[goods(),data.actions,data.user.inventory,data.objects]))return;
+  if(force)painted.goods=JSON.stringify([goods(),data.actions,data.user.inventory,data.objects]);
+  const root=$("content").querySelector(".goods");
+  if(!root)return;
+  root.replaceChildren();
+  const x=object(id);
+  if(x)panel.tab=carried(x)?"bag":"place";
+  const bag=panel.tab==="bag";
+  $("heading").textContent=bag?"My inventory":"Surroundings";
+  if(force||result)$("modal").scrollTop=0;
+  if(editor){root.append(editor.node);return}
+  const tabs=el("section","","tabs");
+  for(const [key,title] of [["place","Around me"],["bag","Inventory"]]){
+    const b=button(title,()=>chooseView(key));b.setAttribute("aria-pressed",panel.tab===key);tabs.append(b);
+  }
+  root.append(tabs);
+  if(result){
+    const note=el("p",result.message,"receipt");note.setAttribute("role","status");root.append(note);
+    if(result.entries&&x&&actions(x.id).some(([,a])=>a.op==="read")){
+      const pages=el("section","","pages");
+      for(const row of result.entries){
+        pages.append(el("strong",row.name),el("time",new Date(row.time).toLocaleString()),el("p",row.text));
+      }
+      if(pages.children.length)root.append(pages);
+    }
+  }
+  if(id&&!x){
+    root.append(el("p","This item is no longer within reach."));panel.id="";panel.result=null;
+  }
+  if(x){
+    const crumb=containers(x).map(caption).join(" › ");
+    root.append(el("h3",crumb),el("small",details(x)));
+    if(x.description)root.append(el("p",x.description));
+    const tools=el("section","","tools");
+    for(const [label,body] of actions(x.id))tools.append(actionButton(label,body));
+    root.append(tools);
+    if(x.container&&x.open){
+      root.append(el("h3","Inside"));
+      const children=goods().filter(y=>y.holder==="item:"+x.id);
+      if(!children.length)root.append(el("p","Nothing visible."));
+      for(const child of children)root.append(itemButton(child));
+    }
+    return;
+  }
+  if(!bag){
+    root.append(el("h3",placeName(here())));
+    for(const [label,body] of actions(""))root.append(actionButton(label,body));
+  }else{
+    root.append(el("h3","Supplies"));
+    const stacks=data.objects.filter(o=>data.user.inventory?.[o.id]);
+    if(!stacks.length)root.append(el("p","No supplies yet."));
+    for(const obj of stacks){
+      const row=el("article","","stock");
+      row.append(el("strong",obj.name+" × "+data.user.inventory[obj.id]));
+      if(obj.description)row.append(el("small",obj.description));
+      for(const [label,body] of actions(obj.id))row.append(actionButton(label,body));
+      root.append(row);
+    }
+  }
+  root.append(el("h3",bag?"Carried objects":"Visible objects"));
+  const visible=goods().filter(row=>carried(row)===bag);
+  if(!visible.length)root.append(el("p",bag?"Nothing carried.":"Nothing visible here."));
+  for(const row of visible)root.append(itemButton(row));
+}
+function drawVisit(){
+  const guest=data.user?.guest_of,invite=data.user?.invitation,box=$("visit");
+  if(!changed("visit",[guest,invite,here(),data.user?.id]))return;
+  box.hidden=!invite&&!guest;
+  box.replaceChildren();
+  if(guest)box.append(el("strong",npc(guest)?"Visiting "+npc(guest).name:"Visiting a private home"),
+    el("span","Leaving ends your visit."));
+  if(!invite)return;
+  const host=npc(invite.host)?.name||"Your host";
+  const location=locate(invite.home)?.name||"their home";
+  const respond=accept=>post("/visit",{accept},()=>{
+    if(accept){sid="";chosen.clear();painted={};$("compose").reset();$("lobby").scrollTop=0}
+  });
+  box.append(el("strong",host+" invites you to "+location+"."),
+    button("Visit together",()=>respond(true),"primary"),button("Decline",()=>respond(false)));
+}
+function drawSurroundings(){
+  drawVisit();
+  drawGoods();
+  $("nearby").disabled=$("around").hidden=!data.user;
+  if(!data.user){$("objects").textContent="";return}
+  const visible=goods().filter(x=>!carried(x));
+  const names=visible.slice(0,3).map(caption).join(" · ");
+  $("objects").textContent=names+(visible.length>3?" +"+(visible.length-3):"")||"Search this place";
+}
+
 function ancestry(place){
   const chain=[],seen=new Set();
   while(place&&!seen.has(place.id)){
@@ -330,18 +515,21 @@ function drawPlayers(){
 }
 function drawRoster(){
   const container=$("roster");
-  for(const id of chosen)if(!player(id)&&(!npc(id)||npc(id).busy))chosen.delete(id);
+  for(const id of chosen)if(!player(id)&&(!npc(id)||npc(id).busy||npc(id).sleeping))chosen.delete(id);
   drawPlayers();
   $("privateTitle").textContent=data.user?"Private chat":"Characters";
   $("privateHint").hidden=!data.user;
-  if(changed("roster",[data.npcs,players().length])){
+  if(changed("roster",[data.npcs,players().length,!!data.user])){
     container.replaceChildren();
     for(const n of data.npcs){
       const card=el("article","","card"),select=button("",()=>toggle(n.id),"select");
-      select.disabled=n.busy;
+      select.disabled=n.busy||!!n.sleeping;
       select.append(cover(n),el("strong",n.name),el("p",n.description),el("span","","check"));
       const bottom=el("div");
-      bottom.append(el("span",n.busy?"Busy":"Available",n.busy?"busy":"free"),button("Character sheet ↗",()=>sheet(n)));
+      const status=n.sleeping?"Sleeping":n.resting?"Resting":n.busy?"Busy":"Available";
+      bottom.append(el("span",status,n.sleeping?"asleep":n.busy?"busy":"free"));
+      if(n.can_wake&&data.user)bottom.append(button("Wake",()=>post("/wake",{id:n.id})));
+      bottom.append(button("Character sheet ↗",()=>sheet(n)));
       card.append(select,bottom);container.append(card);
     }
     if(!data.npcs.length&&!players().length)container.append(el("p","Nobody here yet."));
@@ -357,6 +545,7 @@ function drawRoster(){
 }
 function render(){
   const s=active();
+  drawSurroundings();
   drawScene(s);
   $("lobby").hidden=!!s;$("thread").hidden=!s;
   $("enter").hidden=!!data.user;
@@ -459,7 +648,7 @@ function trade(previous){
       const values=[];
       for(const obj of data.objects){
         const count=inventory[obj.id]||0;
-        if(!count)continue;
+        if(!count||obj.tradeable===false||obj.unique)continue;
         const row=el("label","","row"),input=el("input");
         Object.assign(input,{type:"number",min:"0",max:String(count),step:"1",value:String(Math.min(initial?.[obj.id]||0,count))});
         row.append(el("span",obj.name+" ("+count+" available)"),input);fields.append(row);

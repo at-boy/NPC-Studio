@@ -25,8 +25,10 @@
     <button id="show" class="mobile" aria-label="Open menu" data-icon="menu"></button>
     <span class="icon" data-icon="globe"></span>
     <select id="world" aria-label="World"></select>
+    <button id="nearby" aria-label="Look around" data-icon="search" disabled>Look around</button>
     <button id="quick" aria-label="Inventory" data-icon="pack" disabled>Inventory</button>
   </nav>
+  <section id="visit" hidden aria-live="polite"></section>
   <section id="lobby">
     <div class="eyebrow label" id="trail">New conversation</div>
     <h1 id="placeName">Choose your company</h1>
@@ -57,6 +59,7 @@
         <button id="narrate" data-icon="book" disabled>Ask world narrator</button>
       </div>
     </section>
+    <button id="around" hidden><span data-icon="search">Surroundings</span><span id="objects"></span><strong>Explore →</strong></button>
     <div id="ongoing" hidden></div>
     <section id="private">
       <h2 id="privateTitle">Characters</h2>
