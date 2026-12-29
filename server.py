@@ -549,7 +549,7 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"users","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"admin/grant","users","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
                 )
             )
@@ -745,6 +745,8 @@ async def manage(wid: str, req: Request):
     return dict(
         world=d["world"],
         timeline=d.get("timeline", []),
+        grant_enabled=not LAB or (PLAY and d["world"]["experiment"]["status"]=="running" and d["world"]["experiment"]["hours"] < d["world"]["experiment"]["duration"]),
+        trial_mode=LAB,
         local_time=scenery.current(d["world"], roads.world_now(d["world"]))[
             "local_time"
         ],
@@ -887,6 +889,43 @@ def edit_npc(d, b):
     return p
 
 
+def grant_item(d, b):
+    """Add a portable stack without replacing inventory or changing other types."""
+    w=d["world"]
+    key=text(b.get("id"),100,True)
+    require(key in d["users"],"Choose a player")
+    user=d["users"][key]
+    rid=text(b.get("request_id"),100,True)
+    qty=b.get("quantity")
+    require(type(qty) is int and 1 <= qty <= 10**9, "Enter a positive whole quantity")
+    item=text(b.get("item",""),100)
+    name=text(b.get("name",""),100)
+    description=text(b.get("description",""))
+    require(bool(item)!=bool(name),"Choose an existing item or name a new type")
+    payload=dict(user=key,item=item,name=name,description=description,quantity=qty)
+    for row in reversed(d.get("timeline",[])):
+        if row.get("grant_id")==rid:
+            require(row["grant"]==payload,"This grant has already been used",409)
+            return row
+    if item:
+        obj=next((x for x in w["objects"] if x["id"]==item),None)
+        require(obj and obj.get("portable",True) and not obj.get("unique"),
+                "Choose a portable, non-unique object")
+    else:
+        require(not any(x["name"].casefold()==name.casefold() for x in w["objects"]),
+                "That type exists. Select it from the list.",409)
+        obj=goods.definition(dict(name=name,description=description))
+    total=user["inventory"].get(obj["id"],0)+qty
+    require(total<=10**9,"Inventory limit exceeded")
+    if not item:
+        w["objects"].append(obj)
+    user["inventory"][obj["id"]]=total
+    user["revision"]=uid()
+    return activity.record(d,"Admin grant","Gave an item to "+user["name"],
+        f"{qty} × {obj['name']} · New quantity {total}",location=user["location"],
+        grant_id=rid,grant=payload,object_id=obj["id"],quantity_after=total)
+
+
 @app.post(A + "/{section}")
 async def edit(wid: str, section: str, b: dict, req: Request):
     global providers
@@ -894,6 +933,13 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     d = get(wid)
     w = d["world"]
     result = {}
+    if section == "grant":
+        e=w.get("experiment",{})
+        require(not LAB or (PLAY and e["status"]=="running" and e["hours"]<e["duration"]),
+                "Trial is closed to grants",409)
+        result=grant_item(d,b)
+        save(d)
+        return result
     if section in ("propose", "reflect"):
         return await review(d, resident(d, b), section, b)
     if section in ("approve", "reject", "condition"):
