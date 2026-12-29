@@ -916,12 +916,68 @@ function inventory(inv={},id){
   return (data.objects.filter(o=>inv[o.id]||(!o.unique&&o.portable!==false)).map(o=>field("item-"+o.id,esc(o.name),inv[o.id]||0,"number","min=0 step=1 required")).join("")||empty("Define stackable object types in Objects."))+
     (id?details("Individual items",possessions("person:"+id)):"");
 }
+function holdings(n){
+  const all=itemList(),byId=new Map(all.map(i=>[i.id,i]));
+  const carried=[],elsewhere=[];
+  const stacks=Object.entries(n.inventory||{}).filter(([,qty])=>qty>0);
+  for(const item of all){
+    let holder=item.holder;
+    const containers=[],seen=new Set([item.id]);
+    while(holder.startsWith("item:")){
+      const parent=byId.get(holder.slice(5));
+      if(!parent||seen.has(parent.id))break;
+      seen.add(parent.id);
+      containers.unshift(parent);
+      holder=parent.holder;
+    }
+    const row={item,holder,containers};
+    if(holder==="person:"+n.id)carried.push(row);
+    else if(item.owner===n.id)elsewhere.push(row);
+  }
+  return {stacks,carried,elsewhere,count:stacks.reduce((sum,[,qty])=>sum+qty,0)+carried.length};
+}
+
+function inspectHoldings(n){
+  const {stacks,carried,elsewhere,count}=holdings(n);
+  const objectName=id=>data.objects.find(o=>o.id===id)?.name||id;
+  function showItem({item,holder,containers}){
+    const type=itemType(item);
+    const root=holder.startsWith("place:")?eventPlace(holder.slice(6)):holderName(holder);
+    const path=[root,...containers.map(itemLabel)].join(" › ");
+    return `<article class="card stack"><strong>${esc(itemLabel(item))}</strong>
+      <small>Held at · ${esc(path)}</small>
+      <small>${item.owner?"Owned by "+esc(passport(item.owner)):"Unowned"} · ${esc(item.visibility)}${type.container?(item.open?" · Open":" · Closed"):""}</small>
+      ${type.description?`<p class="record-note">${esc(type.description)}</p>`:""}
+      ${item.entries?.length?details("Read entries · "+item.entries.length,item.entries.map(e=>`<div><small>${esc(e.name)} · ${esc(when(e.time))}</small><p class="record-note">${esc(e.text)}</p></div>`).join("")):""}
+    </article>`;
+  }
+  const trades=data.sessions.flatMap(s=>s.offers||[]).filter(o=>o.status==="accepted"&&[o.target,o.sender].includes(n.id))
+    .sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
+  popup(n.name+" · Inventory",`<div class="stack">
+    <strong class="eyebrow">Carried · ${count}</strong>
+    <small>Includes individual items inside carried containers.</small>
+    ${stacks.map(([id,qty])=>`<div class="card row"><strong>${esc(objectName(id))}</strong><span>× ${esc(qty)}</span></div>`).join("")}
+    ${carried.map(showItem).join("")}
+    ${count?"":empty("Nothing carried.")}
+    <strong class="eyebrow">Owned elsewhere · ${elsewhere.length}</strong>
+    ${elsewhere.map(showItem).join("")||empty("No other owned items.")}
+    ${trades.length?details("Accepted offers · "+trades.length,trades.map(o=>{
+      const received=n.id===o.target;
+      return `<div><strong>${esc(passport(received?o.sender:o.target))}</strong>
+        <p>Received · ${esc(quantities(received?o.give:o.want)||"Nothing")}</p>
+        <p>Gave · ${esc(quantities(received?o.want:o.give)||"Nothing")}</p>
+        <small>Offered ${esc(when(o.time))}</small></div>`;
+    }).join("")):""}
+  </div>`);
+}
+
 function characterLinks(n){
   const count=(label,value,cmd)=>`<button type="button" data-cmd="${cmd}" data-id="${esc(n.id)}" aria-label="${esc(n.name)} · ${label} · ${value}"><strong>${value}</strong>${label}</button>`;
   return `<div class="character-links">
     ${count("Appointments",n.schedule?.length||0,"appointments")}
     ${count("Memories",n.memories?.length||0,"memories")}
     ${count("Relationships",Object.keys(n.relationships||{}).length,"relationships")}
+    ${count("Inventory",holdings(n).count,"holdings")}
   </div>`;
 }
 function characterDetails(n,section){
@@ -1067,6 +1123,14 @@ async function command(cmd,id){
       tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
+    case "holdings":{
+      const fresh=await request(base()+"state");
+      const n=fresh.npcs.find(n=>n.id===id);
+      if(!n)throw Error("Character unavailable. Refresh the page.");
+      data=fresh;
+      render();
+      return inspectHoldings(n);
+    }
     case "appointments":case "memories":case "relationships":return characterDetails(npcById(id),cmd);
     case "npc":return npcEditor(data.npcs.find(n=>n.id===id));
     case "suggestion":{
