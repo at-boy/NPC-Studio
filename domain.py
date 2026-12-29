@@ -1,0 +1,124 @@
+"""World transitions run synchronously on one event loop. No model I/O here."""
+from fastapi import HTTPException
+from store import now, uid
+
+
+def require(test, detail="Invalid request", code=422):
+    if not test:
+        raise HTTPException(code, detail)
+
+
+def text(value, limit=4000, required=False):
+    require(isinstance(value, str) and len(value)<=limit and (not required or value.strip()),
+            f"Expected text up to {limit} characters")
+    return value.strip()
+
+
+def person(d, key):
+    return d["users"].get(key) or d["npcs"].get(key)
+
+
+def find_user(d, name):
+    name = text(name, 60).casefold()
+    return next((u for u in d["users"].values() if u["name"].casefold()==name), None)
+
+
+def occupied(d):
+    return {i for s in d["sessions"].values() if s["status"]=="open" for i in s["active"]}
+
+
+def create_session(d, body, admin):
+    ids = body.get("npcs")
+    require(isinstance(ids, list) and all(isinstance(i,str) and i in d["npcs"] for i in ids)
+            and len(ids)==len(set(ids)) and len(ids)>int(admin), "Select distinct characters")
+    require(not occupied(d).intersection(ids), "A character is already busy", 409)
+    user = {} if admin else find_user(d, body.get("username"))
+    require(admin or user, "Choose a username first")
+    cap = body.get("max_rounds",10) if admin else 0
+    require(type(cap)==int and (not admin or 1<=cap<=1000), "Round limit must be 1 to 1000")
+    return dict(id=uid(), user=user.get("id",""), username=user.get("name",""), npcs=ids,
+                active=list(ids), status="open", round=0, max_rounds=cap, created=now(), updated=now(),
+                error="", messages=[], offers=[], departures={}, topic=text(body.get("topic","")))
+
+
+def message(s, p, speech="", action=""):
+    s["updated"] = now()
+    s["messages"].append(dict(id=uid(), sender=p["id"], name=p["name"],
+                              speech=speech, action=action, time=s["updated"]))
+
+
+def end(s):
+    s.update(status="ended", active=[], updated=now())
+    for o in s["offers"]:
+        if o["status"]=="pending":
+            o["status"]="expired"
+
+
+def inventory(d, values):
+    ids = {o["id"] for o in d["world"]["objects"]}
+    require(isinstance(values,dict) and all(k in ids and type(v)==int and 0<v<=10**9
+                                          for k,v in values.items()),"Invalid inventory or quantity")
+    return values
+
+
+def trade(d,s,actor,b):
+    op = b.get("operation")
+    require(op in ("offer","counter","accept","reject"),"Unknown trade")
+    old = next((o for o in s["offers"] if o["id"]==b.get("offer_id")),None)
+    if op!="offer":
+        require(old and old["target"]==actor and old["status"]=="pending","Offer unavailable",409)
+    target = b.get("target") if op=="offer" else old["sender"]
+    require(target and target!=actor and target in [*s["active"],s["user"]],"Invalid trade partner")
+    a, other = person(d,actor), person(d,target)
+    def owns(p,items):
+        require(all(p["inventory"].get(k,0)>=q for k,q in items.items()),"Insufficient inventory",409)
+    if op in ("offer","counter"):
+        give = inventory(d,b.get("give",{}))
+        want = inventory(d,b.get("want",{}))
+        require(give or want,"Add an item")
+        owns(a,give)
+        owns(other,want)
+        if op=="counter":
+            old["status"]="countered"
+        offer = dict(id=uid(), sender=actor, target=target, give=give, want=want, status="pending", time=now())
+        s["offers"].append(offer)
+    else:
+        offer = old
+        if op=="accept":
+            owns(other,old["give"])
+            owns(a,old["want"])
+            for p,src,dst in [(other,old["give"],old["want"]),(a,old["want"],old["give"])]:
+                stock = p["inventory"]
+                for k,v in src.items():
+                    stock[k]-=v
+                    if not stock[k]:
+                        del stock[k]
+                for k,v in dst.items():
+                    stock[k]=stock.get(k,0)+v
+        old["status"]="accepted" if op=="accept" else "rejected"
+    message(s,a,action=dict(offer="Offers a trade to ",counter="Makes a counteroffer to ",
+            accept="Accepts the offer from ",reject="Declines the offer from ")[op]+other["name"]+".")
+    return dict(session=s["id"],actor=actor,operation=op,offer=dict(offer),time=now())
+
+
+def apply(d,s,key,decision):
+    p = person(d,key)
+    speech, action = decision["speech"],decision["action"]
+    if speech or action:
+        message(s,p,speech,action)
+    participants = [i for i in [*s["active"],s["user"]] if i]
+    if decision.get("memory"):
+        p["memories"].append(dict(text=decision["memory"],session=s["id"],time=now(),
+                                  participants=participants))
+    if decision.get("goal"):
+        p["goals"]=decision["goal"]
+    rid=decision.get("relationship_id")
+    if rid in participants and rid!=key and decision.get("relationship"):
+        p["relationships"][rid]=decision["relationship"]
+    if decision.get("trade"):
+        try:
+            d["transactions"][uid()] = trade(d,s,key,decision["trade"])
+        except HTTPException as exc:
+            message(s,dict(id="system",name="Market"),action="No exchange. "+exc.detail)
+    if decision["leave"]:
+        message(s,p,action="Leaves the conversation.")

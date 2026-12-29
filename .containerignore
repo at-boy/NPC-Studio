@@ -1,0 +1,9 @@
+*
+!Containerfile
+!requirements.txt
+!server.py
+!store.py
+!domain.py
+!engine.py
+!web/
+!web/**
