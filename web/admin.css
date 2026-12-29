@@ -89,3 +89,35 @@ dialog input:is([type=time],[type=date]){min-width:0}
 .subrow button{justify-self:end}
 #body h2,#body h3,#body p{overflow-wrap:anywhere}
 dialog input[type=datetime-local]{min-width:0}
+
+/* Live activity and local world dates */
+#world-clock progress{display:block;width:100%;height:10px;accent-color:var(--red)}
+#world-clock .tag,.event .tag{text-transform:capitalize}
+#timeline-filters .actors{display:flex;flex-wrap:wrap;gap:8px}
+.actors label{display:flex;align-items:center;gap:7px;min-height:40px;padding:7px 12px;border:1px solid var(--line);border-radius:24px;cursor:pointer}
+.actors input{flex:none;margin:0}
+.actors label:has(:checked){background:#f9eaeb;color:var(--red);border-color:var(--red)}
+.timeline-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.timeline-fields :is(input,select){min-width:0;padding:9px}
+#timeline-events{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#timeline-events h3{margin:12px 0 2px;font-size:20px}
+.event{padding:0}
+.event summary{display:grid;grid-template-columns:55px minmax(0,1fr) 12px;gap:14px;padding:16px;align-items:start;list-style:none;font-weight:400}
+.event summary::-webkit-details-marker{display:none}
+.event summary::after{content:"";width:7px;height:7px;border:solid var(--red);border-width:0 2px 2px 0;transform:rotate(45deg);margin:7px 0}
+.event[open] summary::after{transform:rotate(225deg)}
+.event[open] summary{margin:0}
+.event[open]{border-color:#b48949}
+.event time{white-space:nowrap;font-size:14px;font-weight:600;color:var(--red);font-variant-numeric:tabular-nums}
+.event-description{display:grid;gap:5px;border-left:1px solid var(--line);padding-left:16px}
+.event-detail{border-top:1px solid var(--line);padding:16px;display:grid;gap:8px;justify-items:start}
+.event-detail p{white-space:pre-wrap;max-width:100%}
+#timeline-new{color:var(--red)}
+@media(max-width:1090px){
+ .timeline-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:500px){
+ .timeline-fields{grid-template-columns:minmax(0,1fr)}
+ .event summary{grid-template-columns:48px minmax(0,1fr) 10px;gap:8px;padding:12px}
+ .event-description{padding-left:10px}
+}
