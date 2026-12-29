@@ -37,11 +37,20 @@
       <button class="primary">Continue →</button>
       <small>No password required. Anyone using this name can access its history and possessions. Admins can read all chats.</small>
     </form>
+    <section id="scene" aria-label="Conversation setting">
+      <div class="setting">
+        <label for="location">Location</label>
+        <select id="location"><option value="">No specific location</option></select>
+        <button id="narrate" data-icon="book" disabled>Ask world narrator</button>
+      </div>
+      <button id="preview" class="sceneInfo" aria-label="View current scene details"></button>
+    </section>
     <div id="roster"></div>
     <div id="launch"><span id="count"></span><button id="begin" class="primary" disabled>Start conversation →</button></div>
   </section>
   <section id="thread" hidden>
     <div id="threadHead"><button id="back" aria-label="Back to roster" data-icon="back"></button><div id="party"></div><button id="end">End session</button></div>
+    <button id="currentScene" class="sceneInfo" aria-label="View current scene details"></button>
     <div id="log" role="log" aria-label="Conversation"></div>
     <div id="state" role="status"></div>
     <form id="compose">
