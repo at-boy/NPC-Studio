@@ -1,0 +1,292 @@
+"use strict";
+const $=id=>document.getElementById(id);
+const paths={
+  menu:"M3 5h18M3 12h18M3 19h18",
+  back:"M20 12H4l7-7M4 12l7 7",
+  user:"M5 21v-2a7 5 0 0 1 14 0v2M12 3a4 4 0 1 1 0 8 4 4 0 1 1 0-8",
+  plus:"M12 4v16M4 12h16",
+  gear:"M4 4v16M12 4v16M20 4v16M1 9h6M9 15h6M17 7h6",
+  globe:"M12 2a10 10 0 1 0 .1 0M12 2a4 10 0 1 0 .1 0M2 12h20",
+  pack:"M9 5V2h6v3M5 20V9a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v11H5ZM8 20v-7h8v7M9 9h6",
+  trade:"M2 8h19l-5-5M22 16H3l5 5",
+  bubble:"M4 4h16v13H9l-5 4Z"
+};
+function icon(key){
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  const path=document.createElementNS(svg.namespaceURI,"path");
+  for(const [k,v] of Object.entries({viewBox:"0 0 24 24",stroke:"currentColor",fill:"none","stroke-width":"1.7","stroke-linejoin":"round","stroke-linecap":"round","aria-hidden":true}))svg.setAttribute(k,v);
+  path.setAttribute("d",paths[key]);svg.append(path);return svg;
+}
+document.querySelectorAll("[data-icon]").forEach(b=>b.prepend(icon(b.dataset.icon)));
+function el(tag,text="",cls=""){
+  const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;
+}
+function button(text,fn,cls=""){
+  const b=el("button",text,cls);b.type="button";b.onclick=fn;return b;
+}
+let data={npcs:[],sessions:[],objects:[]},username="",sid="",chosen=new Set(),pending=false,revision=0;
+let messageTimer,refreshTimer,painted={};
+const world=()=>$("world").value;
+const api=()=>"/api/v1/worlds/"+encodeURIComponent(world());
+const npc=id=>data.npcs.find(n=>n.id===id);
+const name=id=>npc(id)?.name||(id===data.user?.id?data.user.name:id);
+const active=()=>data.sessions.find(s=>s.id===sid);
+const names=s=>s.npcs.map(name).join(", ");
+const title=s=>names(s)+(s.status==="open"?" · Active":"");
+function error(err){
+  const p=$("alert");($("modal").open?$("modal"):document.body).append(p);
+  p.textContent=err.message;p.hidden=false;clearTimeout(messageTimer);
+  messageTimer=setTimeout(()=>p.hidden=true,5000);
+}
+async function request(path,body){
+  const response=await fetch(path,body===undefined?{cache:"no-store"}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const payload=await response.json();
+  if(!response.ok)throw Error(typeof payload.detail==="string"?payload.detail:"Check the submitted values.");
+  return payload;
+}
+function changed(key,obj){
+  const next=JSON.stringify(obj);if(painted[key]===next)return false;
+  painted[key]=next;return true;
+}
+async function refresh(){
+  clearTimeout(refreshTimer);
+  const seq=++revision;
+  try{
+    const next=await request(api()+"/state"+(username?"?username="+encodeURIComponent(username):""));
+    if(seq!==revision)return;
+    data=next;render();
+  }catch(e){if(seq===revision)error(e)}
+  finally{if(seq===revision)refreshTimer=setTimeout(refresh,active()?.busy?450:2600)}
+}
+async function post(path,values={},after=()=>{}){
+  if(pending)return;
+  pending=true;$("world").disabled=true;revision++;clearTimeout(refreshTimer);
+  const title=$("send").textContent;
+  if(path.endsWith("/messages")){$("send").textContent="Sending…";$("send").disabled=true}
+  try{
+    const result=await request(api()+path,{username,...values});
+    after(result);
+  }catch(e){error(e)}
+  finally{
+    await refresh();
+    pending=false;$("world").disabled=false;
+    $("send").textContent=title;$("send").disabled=!!active()?.busy;
+  }
+}
+function drawer(show){$("rail").classList.toggle("open",show);$("shade").hidden=!show}
+$("show").onclick=()=>drawer(true);
+$("hide").onclick=$("shade").onclick=()=>drawer(false);
+function visit(id=""){
+  if(pending)return;
+  sid=id;chosen.clear();drawer(false);painted={};$("compose").reset();
+  render();refresh();
+}
+$("new").onclick=$("back").onclick=()=>visit();
+function signOut(){
+  if(pending)return;
+  username="";data={...data,user:null,sessions:[]};
+  for(const key of ["party","log","state","heading","content"])$(key).replaceChildren();
+  $("alert").hidden=true;$("enter").reset();visit();
+  $("lobby").scrollTop=0;$("username").focus();
+}
+$("identity").onclick=signOut;
+$("world").onchange=()=>{
+  data={npcs:[],sessions:[],objects:[]};$("world").blur();signOut();
+};
+$("enter").onsubmit=e=>{
+  e.preventDefault();
+  const input=$("username").value.trim();
+  if(!input)return error(Error("Please enter a username."));
+  post("/users",{username:input},u=>{username=u.name||input;painted={}});
+};
+$("begin").onclick=()=>post("/sessions",{npcs:[...chosen]},s=>{sid=s.id;chosen.clear();painted={};$("compose").reset()});
+const sessionPath=verb=>"/sessions/"+encodeURIComponent(sid)+"/"+verb;
+$("end").onclick=()=>{if(confirm("End this session and release its characters? Your history will remain available."))post(sessionPath("end"))};
+$("stop").onclick=()=>post(sessionPath("cancel"));
+$("compose").onsubmit=e=>{
+  e.preventDefault();
+  const speech=$("speech").value.trim(),action=$("action").value.trim();
+  if((speech||action)&&!active()?.busy)post(sessionPath("messages"),{speech,action},()=>{$("compose").reset()});
+};
+$("speech").onkeydown=e=>{
+  if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("compose").requestSubmit()}
+};
+function cover(n){
+  const frame=el("span","","cover");
+  if(n.portrait){
+    const pic=el("img");pic.alt="";pic.src=n.portrait;frame.append(pic);
+    pic.onerror=()=>frame.textContent=n.name.slice(0,1);
+  }else frame.textContent=n.name.slice(0,1);
+  return frame;
+}
+function avatar(n){
+  const frame=cover(n);frame.className="portrait";return frame;
+}
+function showModal(heading,...nodes){
+  $("heading").textContent=heading;$("content").replaceChildren(...nodes);
+  if(!$("modal").open)$("modal").showModal();
+}
+$("dismiss").onclick=()=>$("modal").close();
+function items(stock){
+  const list=el("section");
+  for(const obj of data.objects){
+    if(!stock?.[obj.id])continue;
+    const row=el("div","","row"),text=el("div",obj.name);
+    if(obj.description)text.append(el("p",obj.description));
+    row.append(text,el("strong","×"+stock[obj.id]));list.append(row);
+  }
+  if(!list.children.length)list.append(el("p","No items yet."));
+  return list;
+}
+function sheet(n){
+  showModal(n.name,cover(n),el("p",n.description),el("h3","Inventory"),items(n.inventory));
+}
+$("pack").onclick=$("quick").onclick=()=>showModal("My inventory",items(data.user.inventory));
+function drawRoster(){
+  const container=$("roster");
+  for(const id of chosen)if(!npc(id)||npc(id).busy)chosen.delete(id);
+  if(changed("roster",data.npcs)){
+    container.replaceChildren();
+    for(const n of data.npcs){
+      const card=el("article","","card"),select=button("",()=>{
+        if(chosen.has(n.id))chosen.delete(n.id);else chosen.add(n.id);
+        drawRoster();
+      },"select");
+      select.disabled=n.busy;
+      select.append(cover(n),el("strong",n.name),el("p",n.description),el("span","","check"));
+      const bottom=el("div");
+      bottom.append(el("span",n.busy?"Busy":"Available",n.busy?"busy":"free"),button("Character sheet ↗",()=>sheet(n)));
+      card.append(select,bottom);container.append(card);
+    }
+    if(!data.npcs.length)container.append(el("p","No characters here yet. An administrator can add them."));
+  }
+  data.npcs.forEach((n,i)=>{
+    const card=container.children[i],selected=chosen.has(n.id);
+    card.classList.toggle("chosen",selected);card.querySelector(".check").textContent=selected?"✓":"";
+    card.firstChild.setAttribute("aria-pressed",selected);
+  });
+  $("count").textContent=chosen.size&&!data.user?"Enter your username to continue":chosen.size+" selected";
+  $("begin").disabled=!chosen.size||!data.user;
+}
+function render(){
+  const s=active();
+  $("lobby").hidden=!!s;$("thread").hidden=!s;
+  $("enter").hidden=!!data.user;
+  $("pack").disabled=$("quick").disabled=!data.user;
+  $("identity").replaceChildren(icon("user"),document.createTextNode(data.user?data.user.name+" · Switch":"Choose username"));
+  const history=$("history");
+  const sessions=[...data.sessions].sort((a,b)=>b.updated.localeCompare(a.updated));
+  if(changed("side",[username,sid,sessions.map(t=>[t.id,title(t),t.updated])])){
+    history.replaceChildren();
+    for(const t of sessions){
+      const link=button("",()=>visit(t.id),sid===t.id?"current":"");
+      const text=el("span",names(t));text.append(el("small",(t.status==="open"?"Active · ":"")+new Date(t.updated).toLocaleDateString()));
+      link.append(t.npcs.length===1&&npc(t.npcs[0])?avatar(npc(t.npcs[0])):icon("bubble"),text);history.append(link);
+    }
+    if(!sessions.length)history.append(el("p",username?"No conversations yet.":"Enter your username to see past conversations."));
+  }
+  if(!s){drawRoster();return}
+  if(changed("party",[s.id,s.active,s.status])){
+    const party=$("party");party.replaceChildren();
+    for(const id of s.npcs){
+      const person=button(name(id)+(s.status==="open"&&!s.active.includes(id)?" · Left":""),()=>sheet(npc(id)));
+      if(npc(id))person.prepend(avatar(npc(id)));
+      party.append(person);
+    }
+  }
+  const ended=s.status!=="open";
+  $("compose").hidden=$("end").hidden=ended;
+  $("trade").disabled=$("send").disabled=s.busy;
+  $("stop").hidden=!s.busy;
+  $("state").textContent=s.error|| (ended?"Session ended":s.busy?"Waiting for replies…":"");
+  if(!changed("log",[s.id,s.messages,s.offers,s.partial,s.status,s.busy]))return;
+  const log=$("log"),scroll=log.scrollHeight-log.scrollTop-log.clientHeight<80||log.dataset.id!==sid;
+  log.dataset.id=sid;log.replaceChildren();
+  if(!s.messages.length)log.append(el("p","The room is quiet. Start with a greeting or an action."));
+  for(const m of s.messages){
+    const entry=el("article","",m.sender===data.user.id?"mine":"");
+    const header=el("header",m.name);
+    if(npc(m.sender))header.prepend(avatar(npc(m.sender)));
+    header.append(el("time",new Date(m.time).toLocaleString()));
+    const lines=el("div");
+    if(m.action)lines.append(el("em",m.action));
+    if(m.speech)lines.append(document.createTextNode(m.speech));
+    entry.append(header,lines);log.append(entry);
+  }
+  for(const [id,speech] of Object.entries(s.partial||{})){
+    const entry=el("article");entry.append(el("header",name(id)+" · Speaking…"),el("div",speech));log.append(entry);
+  }
+  for(const offer of s.offers)log.append(offerPanel(offer,s));
+  if(scroll)log.scrollTop=log.scrollHeight;
+}
+
+function requestId(){
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+}
+function transact(operation,values,request_id){
+  post(sessionPath("trade"),{operation,request_id,...values},()=>$("modal").close());
+}
+function describe(stock){
+  return data.objects.filter(o=>stock[o.id]).map(o=>stock[o.id]+" × "+o.name).join(", ")||"nothing";
+}
+function offerPanel(o,s){
+  const panel=el("article"),body=el("div");
+  panel.append(el("header",name(o.sender)+" → "+name(o.target)+" · "+o.status));
+  body.append(el("p","Offered · "+describe(o.give)),el("p","Requested · "+describe(o.want)));
+  if(o.target===data.user.id&&o.status==="pending"&&!s.busy&&s.status==="open"){
+    for(const op of ["accept","reject"]){
+      const key=requestId();
+      body.append(button(op==="accept"?"Accept":"Reject",()=>transact(op,{offer_id:o.id},key),op==="accept"?"primary":""));
+    }
+    body.append(button("Counter",()=>trade(o)));
+  }
+  panel.append(body);return panel;
+}
+function trade(previous){
+  const target=el("select"),label=el("label","Trade with");
+  for(const id of active().active)target.add(new Option(name(id),id));
+  if(previous){target.value=previous.sender;target.disabled=true}
+  label.append(target);
+  const fields=el("div");
+  function rebuild(){
+    const key=requestId(),receiver=npc(target.value);
+    if(!receiver)return;
+    fields.replaceChildren();
+    function quantities(title,inventory,initial){
+      fields.append(el("h3",title));
+      const values=[];
+      for(const obj of data.objects){
+        const count=inventory[obj.id]||0;
+        if(!count)continue;
+        const row=el("label","","row"),input=el("input");
+        Object.assign(input,{type:"number",min:"0",max:String(count),step:"1",value:String(Math.min(initial?.[obj.id]||0,count))});
+        row.append(el("span",obj.name+" ("+count+" available)"),input);fields.append(row);
+        values.push([obj.id,input]);
+      }
+      if(!values.length)fields.append(el("p","No items available."));
+      return ()=>Object.fromEntries(values.filter(([,input])=>input.valueAsNumber>0).map(([id,input])=>[id,input.valueAsNumber]));
+    }
+    const give=quantities("You give",data.user.inventory,previous?.want);
+    const want=quantities("You request",receiver.inventory,previous?.give);
+    const submit=button(previous?"Send counteroffer":"Send offer",()=>{
+      for(const input of fields.querySelectorAll("input"))if(!input.reportValidity())return;
+      const terms={target:receiver.id,give:give(),want:want()};
+      if(!Object.keys(terms.give).length&&!Object.keys(terms.want).length)return error(Error("Choose at least one item."));
+      if(previous)terms.offer_id=previous.id;
+      transact(previous?"counter":"offer",terms,key);
+    },"primary");
+    fields.append(el("p","For a gift, request nothing in return. No items move until the offer is accepted."),submit);
+  }
+  target.onchange=rebuild;rebuild();
+  showModal(previous?"Counteroffer":"Trade or give",label,fields);
+}
+$("trade").onclick=()=>trade();
+async function init(){
+  try{
+    const worlds=await request("/api/v1/worlds");
+    for(const w of worlds)$("world").add(new Option(w.name,w.id));
+    if(worlds.some(w=>w.id==="default"))$("world").value="default";
+    await refresh();
+  }catch(e){error(e);setTimeout(init,4000)}
+}
+init();
