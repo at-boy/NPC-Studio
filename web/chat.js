@@ -42,8 +42,10 @@ function companions(s){
 function displayName(s,id){
   return npc(id)?.name||s.npc_names?.[s.npcs.indexOf(id)]||s.messages.find(m=>m.sender===id)?.name||"Character";
 }
+const watchOnly=s=>!!s.public&&!s.room;
 function names(s){
   if(s.narrator)return "World narrator";
+  if(watchOnly(s))return "Public · "+(s.npcs.map(id=>displayName(s,id)).join(", ")||"Watch only");
   if(s.public)return "Public chat";
   return [...companions(s).map(p=>p.name),...s.npcs.map(id=>displayName(s,id))].join(", ")||"Private chat";
 }
@@ -303,7 +305,7 @@ function toggle(id){
 }
 function drawPlayers(){
   const local=players();
-  const ongoing=data.sessions.filter(s=>s.status==="open"&&!s.public);
+  const ongoing=data.sessions.filter(s=>s.status==="open"&&(!s.public||watchOnly(s)));
   $("ongoing").hidden=!ongoing.length;
   if(changed("ongoing",ongoing.map(s=>[s.id,names(s),s.messages.length]))){
     $("ongoing").replaceChildren(el("span","Open chats","label"));
@@ -368,7 +370,7 @@ function render(){
     if(!sessions.length)history.append(el("p",username?"No conversations yet.":"Enter your username to see past conversations."));
   }
   if(!s){drawRoster();return}
-  if(changed("party",[s.id,s.active,s.status,s.npcs,s.players,names(s),data.npcs.map(n=>n.id)])){
+  if(changed("party",[s.id,s.active,s.departures,s.status,s.npcs,s.players,names(s),data.npcs.map(n=>n.id)])){
     const party=$("party");party.replaceChildren();
     if(s.narrator){const h=el("h2",names(s));h.prepend(icon("book"));party.append(h)}
     if(s.public){const h=el("h2","Public chat");h.prepend(icon("bubble"));party.append(h)}
@@ -377,17 +379,18 @@ function render(){
     }
     for(const id of s.npcs){
       if(s.public&&(!npc(id)||s.status!=="open"))continue;
-      const person=button(displayName(s,id)+(s.status==="open"&&!s.active.includes(id)?" · Left":""),()=>sheet(npc(id)));
+      const left=s.room?Object.hasOwn(s.departures||{},id):!s.active.includes(id);
+      const person=button(displayName(s,id)+(s.status==="open"&&left?" · Left":""),()=>sheet(npc(id)));
       if(npc(id))person.prepend(avatar(npc(id)));else person.disabled=true;
       party.append(person);
     }
   }
   const ended=s.status!=="open";
-  $("compose").hidden=ended;
+  $("compose").hidden=ended||watchOnly(s);
   $("end").hidden=ended||!!s.public;
   $("audience").hidden=!!s.narrator;
   $("audience").replaceChildren(el("b",s.public?"Public":"Private"),document.createTextNode(
-    s.public?" · Shared with those present here.":" · Visible to participants and admins."));
+    watchOnly(s)?" · Watch only. Use public chat to speak here.":s.public?" · Shared with those present here.":" · Visible to participants and admins."));
   $("action").hidden=!!s.narrator;
   $("trade").hidden=!!s.narrator||!!s.public||!!companions(s).length||!s.active.length;
   $("speech").placeholder=s.narrator?"Ask about this world…":"Speak to the room…";
@@ -397,7 +400,7 @@ function render(){
   if(!changed("log",[s.id,s.messages,s.offers,s.partial,s.status,s.busy]))return;
   const log=$("log"),scroll=log.scrollHeight-log.scrollTop-log.clientHeight<80||log.dataset.id!==sid;
   log.dataset.id=sid;log.replaceChildren();
-  if(!s.messages.length)log.append(el("p",s.narrator?"Ask about the setting, local events or what you can see around you.":"The room is quiet. Start with a greeting or an action."));
+  if(!s.messages.length)log.append(el("p",ended||watchOnly(s)?"No messages witnessed yet.":s.narrator?"Ask about the setting, local events or what you can see around you.":"The room is quiet. Start with a greeting or an action."));
   for(const m of s.messages){
     const entry=el("article","",m.sender===data.user.id?"mine":"");
     const header=el("header",m.name);
