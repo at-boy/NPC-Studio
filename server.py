@@ -1,6 +1,7 @@
 import asyncio, sys, activity, trial
 import base64
 import fcntl
+from functools import lru_cache
 import hashlib
 import logging
 import os
@@ -679,6 +680,21 @@ async def state(wid: str, username: str = ""):
     )
 
 
+@lru_cache(maxsize=16384)
+def exchange_metrics(path):
+    # Exchange files are immutable after commit. Never rewrite historical logs.
+    try:
+        return engine.metrics_for(read(path, {}))
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        logging.warning("Invalid model statistics in %s", path)
+        return {}
+
+
+def log_summary(wid, row):
+    path = db.root / f"worlds/{wid}/model-logs/{row['id']}.json"
+    return dict(row, metrics=exchange_metrics(path))
+
+
 @app.get(A + "/state")
 async def manage(wid: str, req: Request):
     auth(req)
@@ -695,7 +711,7 @@ async def manage(wid: str, req: Request):
         providers=providers,
         users=list(d["users"].values()),
         npcs=[dict(p, busy=p["id"] in busy) for p in d["npcs"].values()],
-        logs=list(d["logs"].values()),
+        logs=[log_summary(wid, row) for row in d["logs"].values()],
         sessions=[town.display(d, s, None, view) for s in d["sessions"].values()],
     )
 
@@ -704,7 +720,8 @@ async def manage(wid: str, req: Request):
 async def log(wid: str, key: str, req: Request):
     auth(req)
     require(key in get(wid)["logs"], "Missing log", 404)
-    return read(db.root / f"worlds/{wid}/model-logs/{key}.json")
+    record = read(db.root / f"worlds/{wid}/model-logs/{key}.json")
+    return dict(record, metrics=engine.metrics_for(record))
 
 
 @app.post(W + "/users")

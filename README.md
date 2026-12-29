@@ -181,3 +181,9 @@ Each resident sees current fatigue, approximate minutes until exhaustion, the co
 After one resident approaches another, speakers alternate while both stay present, awake and engaged. Each new speaker sees the preceding dialogue and independently decides what to do. Movement, sleep, rest or a decision to leave can end the exchange. World settings provide a maximum of 3 to 100 speaker turns per conversation, including the opening turn. The default is 12. Extra replies within a conversation do not schedule extra idle checks.
 
 Admin Activity groups the full private exchange under each related event, including replies recorded as movement or object actions. Filters select events. Expanding one shows the surrounding conversation even when the other speaker is filtered out. Historical conversations are grouped from the existing timeline without rewriting them. The public observer omits dialogue.
+
+## Model exchange statistics
+
+Model logs and Activity show measurements only to authenticated administrators. Elapsed time uses a monotonic clock from request setup to stream close, including wait time. First model text is the first nonempty generated content fragment. Provider time is the sum of llama.cpp prompt and generation times or the total reported by Ollama. These durations use real time even when the world clock is paused.
+
+Byte counts distinguish the serialized request body, the UTF-8 response text stored in the exchange and the downloaded HTTP body including streaming frames. A stream stopped early counts only the bytes received. Headers are excluded. Prompt processing and cached tokens use provider counters. Unavailable measurements are omitted in the API. Historical summaries use saved provider counters and an estimated request size, without rewriting the original logs.

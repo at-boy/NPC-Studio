@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import json
 import os
 import re
+import math
+from time import perf_counter
 
 import httpx
 
@@ -186,57 +188,113 @@ def _decision(raw, schema, pending):
     return result
 
 
-async def _stream(client, url, request, llama, partial, log):
+def metrics_for(log):
+    """Return measurements or reconstruct only fields supported by a saved exchange."""
+    request = log.get("request")
+    if not isinstance(request, dict) or not request:
+        return {}
+    def mapping(value):
+        return value if isinstance(value, dict) else {}
+
+    m = dict(mapping(log.get("metrics")))
+    if not m:
+        m.update(reconstructed=True, request_bytes=len(_json(request).encode()))
+    event = mapping(log.get("final_event"))
+    times = mapping(event.get("timings"))
+    usage = mapping(event.get("usage"))
+
+    def add(key, value, scale=1):
+        if type(value) in (float, int) and 0 <= value < 1e30 and math.isfinite(value):
+            m[key] = round(value * scale, 3)
+
+    add("max_tokens", request.get("max_tokens", mapping(request.get("options")).get("num_predict")))
+    m["response_bytes"] = len((log.get("response") or "").encode(errors="replace"))
+    if log.get("provider") == "ollama":
+        add("prompt_tokens", event.get("prompt_eval_count"))
+        add("output_tokens", event.get("eval_count"))
+        add("generation_ms", event.get("eval_duration"), 1e-6)
+        add("prompt_ms", event.get("prompt_eval_duration"), 1e-6)
+        add("provider_ms", event.get("total_duration"), 1e-6)
+    else:
+        add("processed_tokens", times.get("prompt_n"))
+        add("cached_tokens", times.get("cache_n"))
+        add("prompt_tokens", usage.get("prompt_tokens"))
+        if "prompt_tokens" not in m and "processed_tokens" in m:
+            add("prompt_tokens", m["processed_tokens"] + m.get("cached_tokens", 0))
+        add("output_tokens", times.get("predicted_n", usage.get("completion_tokens")))
+        add("prompt_ms", times.get("prompt_ms"))
+        add("generation_ms", times.get("predicted_ms"))
+        add("tokens_per_second", times.get("predicted_per_second"))
+    if "provider_ms" not in m and "prompt_ms" in m and "generation_ms" in m:
+        add("provider_ms", m["prompt_ms"] + m["generation_ms"])
+    if "tokens_per_second" not in m and m.get("generation_ms") and "output_tokens" in m:
+        add("tokens_per_second", 1000*m["output_tokens"]/m["generation_ms"])
+    return m
+
+
+async def _stream(client, url, request, llama, partial, log, started):
+    metrics = log["metrics"]
+    async with client.stream("POST", url, json=request) as response:
+        metrics.update(http_status=response.status_code, request_bytes=len(response.request.content))
+        try:
+            await _consume(response, llama, partial, log, started)
+        finally:
+            metrics["stream_bytes"] = response.num_bytes_downloaded
+
+
+async def _consume(response, llama, partial, log, started):
+    metrics = log["metrics"]
     previous = ""
     stopped = False
     count = 0
-    async with client.stream("POST", url, json=request) as response:
-        log["status"] = response.status_code
-        if response.is_error:
-            async for chunk in response.aiter_bytes():
-                log["response"] = chunk[:4096].decode(errors="replace")
-                break
-        response.raise_for_status()
-        async for line in response.aiter_lines():
-            count += len(line)
-            if count > 2_000_000:
-                raise ValueError("Excessive model output")
-            if not line or line.startswith(":"):
+    log["status"] = response.status_code
+    if response.is_error:
+        async for chunk in response.aiter_bytes():
+            log["response"] = chunk[:4096].decode(errors="replace")
+            break
+    response.raise_for_status()
+    async for line in response.aiter_lines():
+        count += len(line)
+        if count > 2_000_000:
+            raise ValueError("Excessive model output")
+        if not line or line.startswith(":"):
+            continue
+        if llama:
+            if not line.startswith("data:"):
                 continue
-            if llama:
-                if not line.startswith("data:"):
-                    continue
-                line = line[5:].strip()
-                if line == "[DONE]":
-                    break
-            event = json.loads(line)
-            if "error" in event:
-                log["provider_error"] = event["error"]
-                raise ValueError("Model provider failed")
-            if llama:
-                if not event.get("choices"):
-                    continue
-                choice = event["choices"][0]
-                content = choice["delta"].get("content") or ""
-                reason = choice.get("finish_reason")
-            else:
-                content = event.get("message", {}).get("content") or ""
-                reason = (event.get("done_reason") or "stop") if event.get("done") else None
-            if content:
-                log["response"] += content
-                if len(log["response"]) > 16000:
-                    raise ValueError("Excessive model content")
-                match = _SPEECH.match(log["response"])
-                if match:
-                    speech = json.loads('"' + match[1] + '"')
-                    if speech != previous and not re.search(r'[\ud800-\udfff]', speech):
-                        partial(speech)
-                        previous = speech
-            if reason:
-                log["final_event"] = event
-                log["finish_reason"] = reason
-                stopped = reason == "stop"
+            line = line[5:].strip()
+            if line == "[DONE]":
                 break
+        event = json.loads(line)
+        if "error" in event:
+            log["provider_error"] = event["error"]
+            raise ValueError("Model provider failed")
+        if llama:
+            if not event.get("choices"):
+                continue
+            choice = event["choices"][0]
+            content = choice["delta"].get("content") or ""
+            reason = choice.get("finish_reason")
+        else:
+            content = event.get("message", {}).get("content") or ""
+            reason = (event.get("done_reason") or "stop") if event.get("done") else None
+        if content:
+            if "first_content_ms" not in metrics:
+                metrics["first_content_ms"] = round((perf_counter()-started)*1000, 3)
+            log["response"] += content
+            if len(log["response"]) > 16000:
+                raise ValueError("Excessive model content")
+            match = _SPEECH.match(log["response"])
+            if match:
+                speech = json.loads('"' + match[1] + '"')
+                if speech != previous and not re.search(r'[\ud800-\udfff]', speech):
+                    partial(speech)
+                    previous = speech
+        if reason:
+            log["final_event"] = event
+            log["finish_reason"] = reason
+            stopped = reason == "stop"
+            break
     if not stopped:
         raise ValueError("Incomplete model response")
 
@@ -318,6 +376,12 @@ async def _generate(npc,providers,context,schema,system,partial,log,transport):
     else:
         request.update(think=False, format=schema, options=dict(temperature=0.65, num_predict=800, num_ctx=8192))
     log.update(provider=name, request=request, response="")
-    async with asyncio.timeout(180), httpx.AsyncClient(
-            timeout=120, transport=transport, trust_env=False) as client:
-        await _stream(client, url, request, llama, partial, log)
+    started = perf_counter()
+    log["metrics"] = {"request_bytes": len(_json(request).encode())}
+    try:
+        async with asyncio.timeout(180), httpx.AsyncClient(
+                timeout=120, transport=transport, trust_env=False) as client:
+            await _stream(client, url, request, llama, partial, log, started)
+    finally:
+        log["metrics"]["elapsed_ms"] = round((perf_counter()-started)*1000, 3)
+        log["metrics"] = metrics_for(log)
