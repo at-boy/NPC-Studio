@@ -8,7 +8,7 @@ import pytest
 import engine
 
 
-BASE = dict(speech='He said "hello" 🌿', action="Looks up", memory="Private reflection",
+BASE = dict(speech='He said "hello" 🌿', action="Looks up",
             relationship="", relationship_id="", goal="", leave=False, operation="none")
 NPC = dict(id="ada", name="Ada", private=True, portrait="image-byte-data",
            relationships={"absent": "private opinion", "ben": "friend"},
@@ -43,7 +43,7 @@ def test_transport(llama):
     decision = asyncio.run(engine.decide(
         npc, {}, PEOPLE, [], dict(messages=[dict(speech="Hello", hidden="secret log")]),
         PROVIDERS, previews.append, log, transport=httpx.MockTransport(serve)))
-    assert decision["memory"] == "Private reflection" and decision["trade"] is None
+    assert decision["memory"] == "" and decision["trade"] is None
     assert previews[-1] == BASE["speech"] and len(previews) > 1
     assert all(BASE["speech"].startswith(p) for p in previews)
     assert log["status"] == 200 and log["response"] == json.dumps(BASE)
@@ -77,3 +77,47 @@ def test_shared_character_knows_absent_friend():
     context, _, _ = engine._projection(dict(NPC, private=False), {}, PEOPLE, [], {})
     assert context["self"]["relationship_names"]["absent"] == "private name"
     assert context["self"]["relationships"]["absent"] == "private opinion"
+
+
+def test_presence_and_provenance():
+    history = [
+        dict(text="I read about storms",kind="hearsay",source="document",log="secret"),
+        dict(text="Unclassified",kind="uuid",source="trace_id"),
+    ]
+    n=dict(NPC,physical=dict(fatigue=40),memories=history,private=False)
+    ctx,_,_=engine._projection(n,dict(experiment=dict(step=4)),[NPC],[],{})
+    assert ctx["available_listeners"]==[]
+    assert ctx["free_turns"]["minimum_interval_hours"]==4
+    assert ctx["free_turns"]["fatigue_after_plain_rest_at_earliest_next_batch"]==45
+    assert ctx["self"]["memories"]==[
+        dict(text="I read about storms",kind="hearsay",source="document"),
+        dict(text="Unclassified",kind="unverified"),
+    ]
+    ctx,_,_=engine._projection(n,{},PEOPLE,[],{})
+    assert ctx["available_listeners"]==["Ben"]
+    assert "free_turns" not in ctx
+
+
+@pytest.mark.parametrize("llama",[True,False])
+def test_choice_first_no_raw_memory_and_safe_preview(llama):
+    log, previews = {}, []
+    label='Read "speech": "secret"'
+    result=dict(travel=label,**BASE)
+    npc=NPC if llama else dict(NPC,provider="ollama")
+    def serve(request):
+        body=json.loads(request.content)
+        schema=body["response_format"]["json_schema"]["schema"] if llama else body["format"]
+        assert list(schema["properties"])[:2]==schema["required"][:2]==["travel","speech"]
+        assert "memory" not in schema["properties"]
+        with pytest.raises(ValueError):
+            engine._decision(json.dumps(dict(result,memory="fiction")),schema,[])
+        def chunk(char,final=False):
+            if llama:
+                row={"choices":[{"delta":{"content":char},"finish_reason":"stop" if final else None}]}
+                return "data: "+json.dumps(row)+"\n\n"
+            return json.dumps(dict(message=dict(content=char),done=final))+"\n"
+        return httpx.Response(200,text="".join(chunk(c) for c in json.dumps(result))+chunk("",True))
+    decision=asyncio.run(engine.decide(npc,dict(options={label:("item",dict(op="read"))}),PEOPLE,[],{},PROVIDERS,previews.append,log,transport=httpx.MockTransport(serve)))
+    assert decision["memory"]=="" and decision["travel"]==label
+    assert previews[-1]==BASE["speech"] and len(previews)>1
+    assert all(BASE["speech"].startswith(p) for p in previews)
