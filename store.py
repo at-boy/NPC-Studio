@@ -1,8 +1,9 @@
 """One writer. A durable redo journal commits a set of JSON documents together."""
+
 import json
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -11,7 +12,7 @@ def uid():
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def read(path, default=None):
@@ -64,7 +65,9 @@ class Store:
             w = read(file)
             for key in ("rules", "knowledge", "objects"):
                 w[key] = read(folder / f"{key}.json")
-            data = dict(world=w, users={}, npcs={}, sessions={}, transactions={}, logs={})
+            data = dict(
+                world=w, users={}, npcs={}, sessions={}, transactions={}, logs={}
+            )
             for kind in ("npcs", "users"):
                 for profile in folder.glob(kind + "/*/profile.json"):
                     p = read(profile)
@@ -82,65 +85,126 @@ class Store:
         return result
 
 
-NPC_FIELDS = "backstory personality knowledge rules goals foundational memories relationships".split()
+NPC_FIELDS = [
+    "backstory",
+    "personality",
+    "knowledge",
+    "rules",
+    "goals",
+    "foundational",
+    "memories",
+    "relationships",
+]
 
 
 def documents(data):
     w = data["world"]
     base = "worlds/" + w["id"] + "/"
-    files = {"world": dict(id=w["id"], name=w["name"], version=1),
-             "log-index": data["logs"]}
+    files = {
+        "world": dict(id=w["id"], name=w["name"], version=1),
+        "log-index": data["logs"],
+    }
     for key in ("knowledge", "objects", "rules"):
         files[key] = w[key]
     for kind in ("users", "npcs"):
         fields = ["inventory"] + (NPC_FIELDS if kind == "npcs" else [])
         for key, person in data[kind].items():
             prefix = f"{kind}/{key}/"
-            files[prefix+"profile"] = {k:v for k,v in person.items() if k not in fields}
+            files[prefix + "profile"] = {
+                k: v for k, v in person.items() if k not in fields
+            }
             for field in fields:
-                files[prefix+field] = person[field]
+                files[prefix + field] = person[field]
     for key, s in data["sessions"].items():
         prefix = f"sessions/{key}/"
-        files[prefix+"session"] = {k:v for k,v in s.items() if k != "messages"}
-        files[prefix+"transcript"] = s["messages"]
+        files[prefix + "session"] = {k: v for k, v in s.items() if k != "messages"}
+        files[prefix + "transcript"] = s["messages"]
         if s["user"]:
             for npc in s["npcs"]:
                 end = s["departures"].get(npc)
-                files[f"users/{s['user']}/conversations/{npc}/{key}"] = s["messages"][:end]
+                files[f"users/{s['user']}/conversations/{npc}/{key}"] = s["messages"][
+                    :end
+                ]
     for key, record in data["transactions"].items():
-        files["transactions/"+key] = record
-    return {base+k+".json":v for k,v in files.items()}
+        files["transactions/" + key] = record
+    return {base + k + ".json": v for k, v in files.items()}
 
 
 def new_world(key, name):
-    return dict(world=dict(id=key, name=name, version=1, knowledge="", rules="", objects=[]),
-                users={}, npcs={}, sessions={}, transactions={}, logs={})
+    return dict(
+        world=dict(id=key, name=name, version=1, knowledge="", rules="", objects=[]),
+        users={},
+        npcs={},
+        sessions={},
+        transactions={},
+        logs={},
+    )
 
 
 def character(name, portrait):
-    return dict(id=uid(), name=name, portrait=portrait, description="", personality="",
-                backstory="", knowledge="", rules="", goals="", foundational="", private=False,
-                relationships={}, memories=[], inventory={}, provider="", model="")
+    return dict(
+        id=uid(),
+        revision=uid(),
+        name=name,
+        portrait=portrait,
+        description="",
+        personality="",
+        backstory="",
+        knowledge="",
+        rules="",
+        goals="",
+        foundational="",
+        private=False,
+        relationships={},
+        memories=[],
+        inventory={},
+        provider="",
+        model="",
+    )
 
 
 def founding():
     data = new_world("default", "Greyhaven")
     w = data["world"]
-    w["knowledge"] = "Greyhaven is a fogbound port. The lighthouse has been dark for three nights."
-    for name, description in [("Silver coin", "Currency of the harbour"), ("Sea chart", "A map of the shoals"),
-                              ("Lantern", "A hooded brass lantern"), ("Tea", "A packet of smoked tea")]:
+    w["knowledge"] = (
+        "Greyhaven is a fogbound port. The lighthouse has been dark for three nights."
+    )
+    for name, description in [
+        ("Silver coin", "Currency of the harbour"),
+        ("Sea chart", "A map of the shoals"),
+        ("Lantern", "A hooded brass lantern"),
+        ("Tea", "A packet of smoked tea"),
+    ]:
         w["objects"].append(dict(id=uid(), name=name, description=description))
     coin, chart, lamp, tea = [o["id"] for o in w["objects"]]
     cast = [
-        ("Mira Vale", "Cartographer", "You once mapped a passage beneath the lighthouse. You misplaced a chart.",
-         "Precise, dry humour. You sketch when nervous.", {chart:2, coin:7}),
-        ("Rowan Flint", "Harbour master", "You once kept the lighthouse. A strange signal drew you out last winter.",
-         "Gruff, protective of your crew. Speak plainly.", {lamp:3, coin:15}),
-        ("Nessa Reed", "Tea merchant", "You hear the sailors' gossip and know the names of every ship in port.",
-         "Warm, curious, always looking for a fair bargain.", {tea:12, coin:20})]
+        (
+            "Mira Vale",
+            "Cartographer",
+            "You once mapped a passage beneath the lighthouse. You misplaced a chart.",
+            "Precise, dry humour. You sketch when nervous.",
+            {chart: 2, coin: 7},
+        ),
+        (
+            "Rowan Flint",
+            "Harbour master",
+            "You once kept the lighthouse. A strange signal drew you out last winter.",
+            "Gruff, protective of your crew. Speak plainly.",
+            {lamp: 3, coin: 15},
+        ),
+        (
+            "Nessa Reed",
+            "Tea merchant",
+            "You hear the sailors' gossip and know the names of every ship in port.",
+            "Warm, curious, always looking for a fair bargain.",
+            {tea: 12, coin: 20},
+        ),
+    ]
     for i, (name, role, story, personality, stock) in enumerate(cast, 1):
         p = character(name, f"/static/portraits/{i}.svg")
-        p.update(description=role, backstory=story, personality=personality, inventory=stock)
+        p.update(
+            description=role, backstory=story, personality=personality, inventory=stock
+        )
         data["npcs"][p["id"]] = p
     mira, rowan, nessa = data["npcs"].values()
     mira["relationships"][rowan["id"]] = "An old friend who knows the shoals."

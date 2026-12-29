@@ -26,7 +26,7 @@ const submit=label=>`<button class="primary">${esc(label)}</button>`;
 const empty=text=>`<p class="card hint">${esc(text)}</p>`;
 const passport=id=>[...data.npcs,...data.users].find(n=>n.id===id)?.name||id;
 const quantities=items=>Object.entries(items||{}).map(([id,q])=>q+" × "+(data.objects.find(o=>o.id===id)?.name||id)).join(", ")||"Nothing";
-const provider=(v,override=false)=>`<label>Provider<select name="provider">${override?option("","World default",v):""}${option("llama.cpp","llama.cpp",v)}${option("ollama","Ollama",v)}</select></label>`;
+const provider=(v,override=false)=>`<label>Provider<select name="provider">${override?option("","App default",v):""}${option("llama.cpp","llama.cpp",v)}${option("ollama","Ollama",v)}</select></label>`;
 function toast(msg,error=false){
   clearTimeout(timer);
   (modal.open?modal:document.body).append(alertBox);
@@ -118,7 +118,7 @@ function render(){
     const p=data.providers;
     body.innerHTML=`<div class="grid"><form class="card stack" data-form="providers"><h2>Model defaults</h2>
       ${provider(p.provider)}${field("llama_model","llama.cpp model",p.llama_model)}${field("ollama_model","Ollama model",p.ollama_model)}${submit("Save models")}</form>
-      <form class="card stack" data-form="password"><h2>Change password</h2>
+      <form method="post" class="card stack" data-form="password"><h2>Change password</h2>
       ${field("password","New administrator password","","password","required autocomplete=new-password")}${field("confirm","Repeat new password","","password","required autocomplete=new-password")}${submit("Change password")}</form></div>`;
   }
 }
@@ -284,7 +284,7 @@ async function save(form){
     }
   }
   const result=await request(url,body);
-  if(kind==="create")wid=result.id||wid;
+  if(kind==="create"){wid=result.id||wid;$("#page").replaceChildren()}
   if(kind==="sessions")selected=result.id;
   modal.close();
   if(kind==="password"){
@@ -303,9 +303,10 @@ document.addEventListener("click",e=>{
   if(btn)guard(()=>command(btn.dataset.cmd,btn.dataset.id));
 });
 $("#worlds").onchange=e=>guard(async()=>{
+  const previous=wid;
   wid=e.target.value;
   selected="";
-  await load();
+  try{await load()}catch(err){wid=previous;e.target.value=previous;throw err}
 });
 $("#refresh").onclick=()=>guard(()=>load());
 $("#logout").onclick=()=>guard(async()=>{
