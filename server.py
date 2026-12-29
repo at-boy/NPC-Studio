@@ -49,7 +49,6 @@ DEFAULT = dict(
 )
 tasks, streams, automatic, tokens, failures = {}, {}, set(), {}, {}
 cache = {}
-due = {}
 reviews = {}
 background = set()
 
@@ -372,6 +371,7 @@ def think(d, actor=None):
         p
         for p in d["npcs"].values()
         if available_npc(p)
+        and (p.get("condition", {}).get("state") != "resting")
         and p["id"] not in busy
         and p["id"] not in reviews
         and (not actor or p["id"] == actor)
@@ -379,6 +379,7 @@ def think(d, actor=None):
     require(free, "No free NPCs", 409)
     p = min(free, key=lambda n: n.get("last_free_turn", ""))
     key = p["id"]
+    p.pop("idle_since", None)
     p["last_free_turn"] = now()
     # Reserve one actor without creating a fictitious player.
     s = dict(
@@ -411,6 +412,32 @@ def think(d, actor=None):
     return view(s)
 
 
+def dispatch_idle(d):
+    """Offer one decision after a full idle interval. Never catch up in bursts."""
+    w = d["world"]
+    stamp = roads.world_now(w)
+    unavailable = occupied(d) | set(reviews)
+    blocked = set()
+    for key, p in d["npcs"].items():
+        if (not w["autonomous"] or key in unavailable or not available_npc(p)
+                or p["condition"]["state"] != "awake"):
+            p.pop("idle_since", None)
+            blocked.add(key)
+            continue
+        since = datetime.fromisoformat(p.setdefault("idle_since", stamp.isoformat()))
+        if since > stamp:
+            p["idle_since"] = stamp.isoformat()
+        if (stamp - since).total_seconds() < 60 * w.get("idle_minutes", 30):
+            blocked.add(key)
+    running = [d["sessions"][k] for k in tasks.keys() & d["sessions"].keys()]
+    rooms = {s["location"] for s in running if s.get("ambient") or s.get("reply_to")}
+    blocked.update(k for k, p in d["npcs"].items() if p.get("location") in rooms)
+    if w["speed"] <= 0 or not w["autonomous"] or len(running) >= 3:
+        return
+    for actor in trial.choose(d, blocked)[:3-len(running)]:
+        think(d, actor)
+
+
 async def cleanup():
     while True:
         await asyncio.sleep(1)
@@ -432,20 +459,7 @@ async def cleanup():
                         worker = asyncio.create_task(reflect_once(d, sleeper))
                         background.add(worker)
                         worker.add_done_callback(background.discard)
-                if time() >= due[wid]:
-                    due[wid] = time() + w["interval"]
-                    if (
-                        w["autonomous"]
-                        and not town.online(d)
-                        and not (tasks.keys() & d["sessions"].keys())
-                        and any(
-                            available_npc(p)
-                            and k not in occupied(d)
-                            and k not in reviews
-                            for k, p in d["npcs"].items()
-                        )
-                    ):
-                        think(d)
+                dispatch_idle(d)
             except Exception:
                 logging.exception("World clock failed")
         expire()
@@ -471,7 +485,6 @@ async def lifespan(app):
     db = Store(root)
     cache.clear()
     town.seen.clear()
-    due.clear()
     tokens.clear()
     worlds = db.load()
     providers = read(db.root / "config/providers.json", DEFAULT.copy())
@@ -488,7 +501,6 @@ async def lifespan(app):
         town.initialize(d)
         life.initialize(d)
         reconcile(d)
-        due[d["world"]["id"]] = time() + d["world"]["interval"]
         advance_clock(d)
         save(d)
     db.commit({"config/providers.json": providers})
@@ -618,7 +630,6 @@ async def create(b: dict, req: Request):
     d = new_world(key, name)
     town.initialize(d)
     life.initialize(d)
-    due[key] = time() + d["world"]["interval"]
     save(d)
     return dict(id=key, name=name)
 
@@ -954,6 +965,8 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         revised = scenery.validate(w, b, d["sessions"].values())
         interval = b.get("interval", w["interval"])
         enabled = b.get("autonomous", w["autonomous"])
+        minutes = b.get("idle_minutes", w.get("idle_minutes", 30))
+        require(type(minutes) == int and 1 <= minutes <= 1440, "Use 1 to 1440 world minutes")
         require(
             type(interval) == int and interval >= 30 and type(enabled) == bool,
             "Use an interval of at least 30 seconds",
@@ -969,8 +982,7 @@ async def edit(wid: str, section: str, b: dict, req: Request):
             "Vehicles cannot arrive inside a home",
         )
         w.update(candidate["world"])
-        w.update(**revised, interval=interval, autonomous=enabled)
-        due[wid] = time() + interval
+        w.update(**revised, interval=interval, autonomous=enabled, idle_minutes=minutes)
         advance_clock(d)
         labels = {p["id"]: p["name"] for p in w["locations"]}
         for s in d["sessions"].values():
@@ -1114,10 +1126,13 @@ def inputs(d, s, key, instant=None):
     p.setdefault("location", "")
     ids = [*s["active"], *s["players"]]
     if s.get("ambient"):
+        s = dict(s, local_listeners=[d["users"][i]["name"] for i in town.present(d, p["location"])])
+        excluded = trial.spent(d) | {i for i, q in d["npcs"].items()
+                                     if q.get("condition", {}).get("state") == "resting"}
         ids.extend(
             i
             for i, q in d["npcs"].items()
-            if available_npc(q)
+            if available_npc(q) and i not in excluded
             and q["location"] == p["location"]
             and i not in occupied(d)
         )
@@ -1176,6 +1191,9 @@ def inputs(d, s, key, instant=None):
     )
     town.enrich(world, world["scene"], p["location"])
     world["options"] = town.choices(d, p, s, world["scene"])
+    if s.get("ambient"):
+        world["options"] = {k: v for k, v in world["options"].items()
+                            if v[0] != "private" or v[1] in ids}
     life.options(d, p, s, ids, world)
     # Recent physical feedback is short-lived context, independent of durable memories.
     if not p.get("private") or not s.get("public"):
@@ -1252,6 +1270,9 @@ async def generate(wid, sid):
                             log,
                         )
                     else:
+                        if s.get("reply_to") and d["world"].get("experiment", {}).get("step")==0.5:
+                            d["world"]["experiment"]["served"].append(i)
+                        d["npcs"][i].pop("idle_since", None)
                         args = deepcopy(inputs(d, s, i, instant))
                         inputs_menu[i] = args[1]["options"]
                         heard_by[i] = args[4]["messages"][-24:]
@@ -1333,6 +1354,8 @@ async def generate(wid, sid):
                     s.pop("witnesses", None)
                     if (
                         target in occupied(d)
+                        or target in trial.spent(d)
+                        or d["npcs"][target]["condition"]["state"] != "awake"
                         or not available_npc(d["npcs"][target])
                         or d["npcs"][target]["location"] != p["location"]
                     ):
@@ -1371,6 +1394,9 @@ async def generate(wid, sid):
                         message(
                             s, dict(id="system", name="Travel"), action=error.detail
                         )
+                # Free turns and their private replies narrate only after execution.
+                if s.get("ambient") or s.get("reply_to"):
+                    choice["action"] = ""
                 choice.pop("memory", None)
                 market = apply(d, s, key, choice)
                 if market:
@@ -1389,7 +1415,12 @@ async def generate(wid, sid):
                         )
                     ]
                 )[-3:]
-                pending_memory.append((p, row, facts, audience))
+                draft = (
+                    activity.narration_draft(d, s, p)
+                    if (s.get("ambient") or s.get("reply_to")) and "document" not in facts
+                    else None
+                )
+                pending_memory.append((p, row, facts, audience, draft))
                 d["npcs"][key]["revision"] = uid()
             town.record(d, s, before)
             for key, choice in zip(ids, choices):
@@ -1431,8 +1462,9 @@ async def generate(wid, sid):
                             actor["revision"],
                             providers,
                             save,
+                            draft=draft,
                         )
-                        for actor, row, facts, group in pending_memory
+                        for actor, row, facts, group, draft in pending_memory
                     )
                 )
             finally:

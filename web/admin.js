@@ -166,7 +166,7 @@ function clockPanel(){
       <small>Read-only experiment · Decisions every ${esc(run.step)} world hours</small>`;
   }
   return `<div class="row">${time}${button("Take one turn","think","","primary")}</div>
-    <p>${esc(w.speed??1)}× real time · ${w.autonomous!==false?"Autonomous decisions every "+esc(w.interval??180)+" real seconds.":"Autonomous decisions paused."}
+    <p>${esc(w.speed??1)}× real time · ${w.autonomous!==false?"Idle checks every "+esc(w.idle_minutes??30)+" world minutes per resident.":"Autonomous decisions paused."}
     <small>Change the pace in World.</small></p>`;
 }
 
@@ -365,7 +365,7 @@ function worldEditor(body,w){
       <h2>Time and activity</h2>
       <div class="grid">
         ${field("speed","World speed · multiple of real time",w.speed??1,"number","required min=0.1 max=1000 step=any")}
-        ${field("interval","Seconds between decisions · real time",w.interval??180,"number","required min=30 step=1")}
+        ${field("idle_minutes","Idle time per resident · world minutes",w.idle_minutes??30,"number","required min=1 max=1440 step=1")}
       </div>
       ${check("autonomous","Allow autonomous NPC decisions in the background",w.autonomous!==false)}
       <small>Use Activity to take a single turn or inspect journeys.</small>
@@ -826,7 +826,7 @@ async function save(form){
   if(kind==="locations"||kind==="events"||kind==="routes")return applyLore(kind,body);
   if(kind==="create"&&!canLeave())return;
   if(kind==="world"){
-    body={...body,...draft,autonomous:fd.has("autonomous"),speed:Number(body.speed),interval:Number(body.interval)};
+    body={...body,...draft,autonomous:fd.has("autonomous"),speed:Number(body.speed),idle_minutes:Number(body.idle_minutes)};
     const fresh=await request(base()+"state");
     if(Object.keys(body).some(k=>JSON.stringify(fresh.world[k])!==JSON.stringify(data.world[k]))){
       throw Error("The world changed while you were editing. Copy your changes and refresh.");

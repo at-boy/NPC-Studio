@@ -2,6 +2,8 @@
 
 from zoneinfo import ZoneInfo
 import roads
+import community
+from domain import message
 from store import uid
 
 
@@ -110,6 +112,36 @@ def result(d, p, s, choice, start, log, error=""):
         failed=bool(error),
         item_op=target["op"] if op == "item" else "",
     )
+
+
+def narration_draft(d, s, p):
+    """Freeze the audience before inference. Nothing is published until validation."""
+    draft = dict(s, witnesses=[], messages=[])
+    message(draft, p)
+    community.record(d, draft, 0)
+    return draft["messages"][0]
+
+
+def publish_narration(s, row, draft, text):
+    # A free turn has one initiator and at most one distinct private respondent.
+    # Attach to the speaker's own line, or insert before any departure notice.
+    for index, m in enumerate(s["messages"]):
+        if m["sender"] != row["npc"]:
+            continue
+        if m["speech"]:
+            m["action"] = text
+            break
+        draft["action"] = text
+        s["messages"].insert(index, draft)
+        for key, end in s["departures"].items():
+            if end > index:
+                s["departures"][key] += 1
+        break
+    else:
+        draft["action"] = text
+        s["messages"].append(draft)
+    row["narration"] = text
+    row["outcome"] += "\nNarration: " + text
 
 
 def snapshot(d, busy):
