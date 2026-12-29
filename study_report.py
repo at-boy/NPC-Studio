@@ -67,12 +67,14 @@ def summarize(folder):
             )
             counts["goals"] += int("Goal updated" in row["outcome"].splitlines())
         choices[key].append((row["location"], row["summary"]))
+        memory_log = logs.get(row.get("experience_log"), {})
+        gesture = memory_log.get("decision", {}).get("narration", choice.get("action", ""))
         # Identify gestures worth reading. A text match is never proof an operation occurred.
         if (
             row.get("failed") or row.get("item_op") not in {"read", "write", "append"}
         ) and re.search(
             r"\b(reads?|reading|writes?|writing|wrote|jot(?:s|ted|ting)?|scribbl\w*|records?|recording|notes? down|pens?|copies|copying|signs?|inscribes?|transcribes?|documents?|drafts?|reviews?)\b",
-            choice.get("action", ""),
+            gesture,
             re.I,
         ):
             candidates.append(
@@ -82,7 +84,7 @@ def summarize(folder):
                     npc=people[key]["name"],
                     at=row["at"],
                     selected=row["summary"],
-                    gesture=choice["action"],
+                    gesture=gesture,
                 )
             )
         if not log.get("request"):

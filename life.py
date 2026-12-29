@@ -202,7 +202,7 @@ def options(d, p, s, ids, world):
     fatigue = p.get("condition", {}).get("fatigue", 0)
     p["physical"] = dict(
         state=state,
-        fatigue=round(fatigue),
+        fatigue=round(fatigue, 2),
         home="assigned" if p.get("home") else "private quarters",
         aboard=sleep.aboard(w, p),
     )
