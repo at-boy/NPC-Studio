@@ -121,3 +121,10 @@ dialog input[type=datetime-local]{min-width:0}
  .event summary{grid-template-columns:48px minmax(0,1fr) 10px;gap:8px;padding:12px}
  .event-description{padding-left:10px}
 }
+#chat-history summary small,.chat-preview{display:block;font-weight:400;margin-top:5px}
+#chat-history summary small{color:var(--muted)}
+.chat-preview{font:18px/1.45 var(--serif);color:var(--red)}
+#chat-history details[open] .chat-preview{display:none}
+.chat-line{border-left:3px solid var(--gold);padding-left:14px}
+.chat-line p{white-space:pre-wrap;margin-top:4px}
+#chat-filters .inline label{cursor:pointer}
