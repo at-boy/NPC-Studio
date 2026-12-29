@@ -1,6 +1,6 @@
 # NPC Studio
 
-NPC Studio is an independent application for roleplaying, interactive storytelling and game development. Each character has one persistent life within a world, shared across users. The project is currently at the design stage. See the [implementation plan](PLAN.md).
+NPC Studio is an independent application for roleplaying, interactive storytelling and game development. Each character has one persistent life within a world, shared across users. The first release includes a sample world called Greyhaven. See the [implementation plan](PLAN.md) for the original design.
 
 ## Three interfaces
 
@@ -33,3 +33,42 @@ Start with one default world. Scope all characters, user histories, objects, ses
 Support llama.cpp and Ollama, runtime provider and model selection, per-character overrides, streaming responses and admin-only model inspection. Run in rootless Podman with configurable LAN access.
 
 Generate a random admin password on first launch, display it once in the operator terminal and persist only a password hash. Allow password changes and an explicit launch option to generate a replacement and revoke earlier admin sessions. Ordinary usernames have no passwords in the prototype. Anyone who knows a username can impersonate its owner, read their history and spend their possessions. Use only on a trusted network.
+
+## Running the app
+
+From this repository run `./run-podman.sh` for local use. For phones on your trusted LAN, run the following with your current computer address.
+
+```bash
+STUDIO_HOST=127.0.0.1 ./run-podman.sh
+```
+
+Open [chat](http://127.0.0.1:8780/), [admin](http://127.0.0.1:8780/admin) or [interactive API docs](http://127.0.0.1:8780/docs). Replace the address with 127.0.0.1 for loopback. The server uses plain HTTP. Keep off the public internet. Browser sessions last twelve hours. Use a unique admin password. The initial random password is in the startup output, also available via `podman logs npc-studio` while that first container is running. Change it in Settings. Stop the container with `podman stop npc-studio`. To replace a forgotten password, restart with `./run-podman.sh --reset-password`, using the same address and data directory. This retains the worlds.
+
+The launcher accepts STUDIO_HOST, STUDIO_PORT, STUDIO_DATA, STUDIO_NAME, LLAMA_URL and OLLAMA_URL. Default model endpoints are http://127.0.0.1:18080 and http://127.0.0.1:11435. Select models globally in Settings or override on an individual character. The model servers stay on loopback. Idle sessions close after 60 minutes by default. An admin can end sessions sooner. Restarting pauses autonomous play. Open sessions retain their participants until ended or expired.
+
+## JSON and recovery
+
+Data lives under data/worlds. The app maps usernames to generated IDs so names cannot become filesystem paths. Each character has separate profile, backstory, personality, rules, knowledge, goals, foundational, memories, relationships and inventory JSON documents. Portrait uploads are stored as data URLs in profile.json. Each user's conversations folder groups JSON transcripts by character. The canonical group transcript is stored once per session. Timestamps use UTC. A pending journal replays interrupted multi-file writes at startup.
+
+Use a single process per data folder. Make external edits only with the app stopped. Preserve IDs and shapes. For a consistent backup stop the container, then copy the entire data directory, including config, pending journal if present, and worlds. Keep backups private. Restore into an empty folder and start with STUDIO_DATA pointing to the restored copy. Startup also restores the saved admin password hash.
+
+## Chat API
+
+Use the same username throughout. Usernames are case insensitive. This example needs curl and jq. Select an available character and send a message.
+
+```bash
+base=http://127.0.0.1:8780/api/v1/worlds/default
+curl -fsS --json '{"username":"Robin"}' "$base/users"
+npc=$(curl -fsS "$base/state" | jq -r '[.npcs[] | select(.busy == false)][0].id')
+session=$(curl -fsS --json "{\"username\":\"Robin\",\"npcs\":[\"$npc\"]}" "$base/sessions" | jq -r .id)
+curl -fsS --json '{"username":"Robin","speech":"Who keeps the lighthouse?","action":"Unfolds a map."}' "$base/sessions/$session/messages"
+curl -fsS "$base/sessions/$session/messages?username=Robin"
+```
+
+Repeat the final GET while busy is true. The partial field contains provisional speech. Only messages in the transcript have been committed. Reconnect in the browser as Robin or use `GET /state?username=Robin` to see session IDs. Use `POST /sessions/{id}/end` with the username to release participants. See [example.py](example.py) for a complete Python client using the standard library.
+
+Send an offer via `POST /sessions/{id}/trade` with username, a unique request_id, operation set to offer, target participant ID and give and want maps of object IDs to positive quantities. For gifts leave want empty. Accept and reject require the incoming offer_id instead of terms. A counter includes offer_id and new terms. Reuse the same request_id only when retrying the same operation. In chat, trust the structured offer status and actual inventory even if a character's words differ.
+
+## Verification
+
+Use Python 3.13 with requirements.txt and pytest installed. Run `python3 -m pytest -q`. Tests use disposable worlds and offline provider streams. The application stores all memories, but sends a bounded recent selection to the model to fit local context limits. The private recall checkbox limits acquired memories and model-developed relationships and goals to the same group. It cannot retract what a participant has already seen.

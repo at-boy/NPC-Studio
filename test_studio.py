@@ -216,3 +216,48 @@ def test_idempotent_gift(client, monkeypatch):
             json=dict(user, operation="accept", offer_id=o["id"], request_id="../../x"),
         ).raise_for_status()
     assert c.get(W + "/state?username=Visitor").json()["user"]["inventory"] == {item: 1}
+
+
+def test_private_opinion_and_goals_stay_with_group():
+    d = store.founding()
+    ids = list(d["npcs"])
+    s = domain.create_session(d, dict(npcs=ids[:2]), True)
+    p = d["npcs"][ids[0]]
+    domain.apply(
+        d,
+        s,
+        ids[0],
+        dict(
+            speech="",
+            action="",
+            leave=False,
+            relationship_id=ids[1],
+            relationship="Secret trust",
+            goal="Guard the pearl",
+        ),
+    )
+    p["private"] = True
+    assert server.inputs(d, s, ids[0])[0]["relationships"][ids[1]] == "Secret trust"
+    s["active"].append(ids[2])
+    projected = server.inputs(d, s, ids[0])[0]
+    assert not projected["goals"] and ids[1] not in projected["relationships"]
+
+
+def test_edit_during_round(client, monkeypatch):
+    import asyncio
+
+    async def slow(*args):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(server.engine, "decide", slow)
+    c = client
+    p = c.get(W + "/admin/state").json()["npcs"][0]
+    user = dict(username="Player")
+    c.post(W + "/users", json=user)
+    sid = c.post(W + "/sessions", json=dict(user, npcs=[p["id"]])).json()["id"]
+    path = W + "/sessions/" + sid
+    c.post(path + "/messages", json=dict(user, speech="Hi")).raise_for_status()
+    assert c.post(W + "/admin/npcs", json=p).status_code == 409
+    c.post(path + "/cancel", json=user).raise_for_status()
+    assert wait(c, sid)["round"] == 0
+    assert c.post(W + "/admin/npcs", json=p).is_success

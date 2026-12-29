@@ -295,6 +295,13 @@ def edit_npc(d, b):
     key = b.get("id")
     if key:
         require(isinstance(key, str) and key in d["npcs"], "Unknown character")
+        require(
+            not any(
+                s["id"] in tasks and key in s["active"] for s in d["sessions"].values()
+            ),
+            "Wait for this round to finish or cancel it before editing.",
+            409,
+        )
         p = deepcopy(d["npcs"][key])
         require(
             not b.get("revision") or b["revision"] == p.get("revision"),
@@ -344,6 +351,13 @@ def edit_npc(d, b):
         isinstance(relations, dict)
         and all(person(d, i) and i != p["id"] for i in relations)
     )
+    p["relationship_groups"] = {
+        i: group
+        for i, group in p.get("relationship_groups", {}).items()
+        if i in relations and relations[i] == p["relationships"].get(i)
+    }
+    if key and p["goals"] != d["npcs"][key]["goals"]:
+        p.pop("goal_group", None)
     p["relationships"] = {i: text(v) for i, v in relations.items()}
     memories = b.get("memories", p["memories"])
     require(isinstance(memories, list))
@@ -400,6 +414,11 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         db.commit({"config/providers.json": updated})
         providers = updated
     elif section == "world":
+        require(
+            not tasks.keys() & d["sessions"].keys(),
+            "Wait for active rounds to finish before changing world rules.",
+            409,
+        )
         w.update(
             name=text(b.get("name"), 100, True),
             rules=text(b.get("rules", ""), 16000),
@@ -442,7 +461,13 @@ def inputs(d, s, key):
     ids = [i for i in [*s["active"], s["user"]] if i]
     if p["private"]:
         p["memories"] = [m for m in p["memories"] if set(m["participants"]) == set(ids)]
-        p["goals"] = ""
+        if set(p.get("goal_group", ids)) != set(ids):
+            p["goals"] = ""
+        p["relationships"] = {
+            i: v
+            for i, v in p["relationships"].items()
+            if set(p.get("relationship_groups", {}).get(i, ids)) == set(ids)
+        }
     p["relationship_names"] = {i: person(d, i)["name"] for i in p["relationships"]}
     people = []
     for i in ids:

@@ -214,9 +214,11 @@ def apply(d, s, key, decision):
         )
     if decision.get("goal"):
         p["goals"] = decision["goal"]
+        p["goal_group"] = participants
     rid = decision.get("relationship_id")
     if rid in participants and rid != key and decision.get("relationship"):
         p["relationships"][rid] = decision["relationship"]
+        p.setdefault("relationship_groups", {})[rid] = participants
     if decision.get("trade"):
         try:
             d["transactions"][uid()] = trade(d, s, key, decision["trade"])
