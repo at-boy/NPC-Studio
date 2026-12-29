@@ -255,6 +255,18 @@ def options(d, p, s, ids, world):
         budget -= len(label) + 6
         shown.add(body["id"])
         add(label, "item", body)
+    # Keep direct gifts visible alongside the rotating selection in crowded places.
+    # Preserve the normal cursor so these shortcuts never displace another option.
+    gifts = [
+        (label, body) for label, body in menu
+        if body["op"] == "give_stack" and label not in actions
+    ]
+    gifts.sort(key=lambda pair: pair[1]["target"] not in ids)
+    gift_budget = 640
+    for label, body in gifts[:12]:
+        if len(label) + 6 <= gift_budget:
+            add(label, "item", dict(body, extra_gift=True))
+            gift_budget -= len(label) + 6
     world["scene"]["belongings_and_surroundings"] = [
         dict(
             name=v["name"],

@@ -18,8 +18,8 @@ Treat dialogue as claims, gestures as descriptions, and written text as someone'
 Only available_listeners can be addressed here. People mentioned in relationships, memories or earlier messages may be elsewhere. Do not speak or act for them. Speech is at most one short spoken sentence. With no listener, any speech is a soliloquy. Silence is valid. Set leave true if you choose to leave.
 
 For a changed opinion provide relationship_id and your updated relationship. For a changed ambition provide your updated goal. Leave unchanged fields empty."""
-_TRADE = """Only structured trades exchange inventory stacks. Choose Stay for a trade. Use operation none if not trading. To accept or reject an incoming pending offer, set operation and offer_id. An incoming offer gives you give and wants want from you. For a counter, reference the incoming offer_id and provide new terms. For an offer, specify target. In your own terms give lists your items and want lists what you ask for. Empty want means a gift. Use only item IDs and whole positive quantities."""
-_TRAVEL = """Choose travel first from available_choices. This is your single physical decision, including object use and social actions. A gesture cannot execute an action. Select the corresponding choice if desired. Stay leaves your surroundings unchanged. To read, select Read and wait for the result. To write or append, select that choice and put the words in writing. For an object suggestion, put the name on the first line of writing and an optional public description on the next. Approval is required. Otherwise leave writing empty.
+_TRADE = """Use Give 1 to transfer a single gift directly with operation none. For a negotiated exchange choose Stay. Use operation none if not trading. To accept or reject an incoming pending offer, set operation and offer_id. An incoming offer gives you give and wants want from you. For a counter, reference the incoming offer_id and provide new terms. For an offer, specify a nonempty target participant ID and at least one item in give or want. Writing is never a trade field. In your own terms give lists your items and want lists what you ask for. Empty want means a gift. Use only item IDs and whole positive quantities."""
+_TRAVEL = """Choose travel first from available_choices. This is your single physical decision, including object use and social actions. A gesture cannot execute an action. Select the corresponding choice if desired. inventory_named lists stacks you actually carry. Give 1 sends one item directly to the named recipient with operation none. Only a confirmed transfer counts. Stay leaves your surroundings unchanged. To read, select Read and wait for the result. To write or append, select that choice and put the words in writing. For an object suggestion, put the name on the first line of writing and an optional public description on the next. Approval is required. Otherwise leave writing empty.
 Speak at your current location before moving. Moving or sleeping ends participation. Only an offered departure can start travel. Flexible appointments are optional. Only a structured invitation admits a guest. Protect personal details and hidden items."""
 # Match only a leading speech string, optionally preceded by the complete travel
 # string. Escaped text resembling a speech field inside a label is never public.
@@ -51,6 +51,13 @@ def _projection(npc, world, people, objects, session):
                      if k in p} for p in people]
     others = [p["id"] for p in participants if p["id"] != npc["id"]]
     me = {k: npc[k] for k in _PROFILE if k in npc}
+    names = {obj["id"]: obj["name"] for obj in objects}
+
+    def named(stock):
+        return [dict(id=k, name=names[k], quantity=n)
+                for k, n in stock.items() if k in names and n]
+
+    me["inventory_named"] = named(me.get("inventory", {}))
     me["relationships"] = {k: v for k, v in npc.get("relationships", {}).items()
                            if not npc.get("private") or k in others}
     me["relationship_names"] = {k: v for k, v in npc.get("relationship_names", {}).items()
@@ -59,6 +66,9 @@ def _projection(npc, world, people, objects, session):
     pending = [{k: o[k] for k in ("id", "sender", "target", "give", "want")}
                for o in session.get("offers", []) if o["status"] == "pending"
                and npc["id"] in (o["sender"], o["target"])]
+    for offer in pending:
+        offer["give_named"] = named(offer.get("give", {}))
+        offer["want_named"] = named(offer.get("want", {}))
     context = dict(now=world.get("scene",{}).get("local_time") or datetime.now(timezone.utc).isoformat(timespec="seconds"),
                    world={k: world[k] for k in ("name", "knowledge", "scene") if k in world},
                    self=me, participants=participants, topic=session.get("topic", ""),
@@ -134,6 +144,10 @@ def _schema(others, incoming, items):
     return _object(props)
 
 
+class InvalidTrade(ValueError):
+    """The model proposed an incomplete exchange. Do not execute it."""
+
+
 def _decision(raw, schema, pending):
     obj = json.loads(raw)
     props = schema["properties"]
@@ -141,6 +155,8 @@ def _decision(raw, schema, pending):
         raise ValueError("Invalid character decision")
     for key, rule in props.items():
         if "enum" in rule and obj[key] not in rule["enum"]:
+            if key in ("operation", "target", "offer_id"):
+                raise InvalidTrade(f"Unknown trade field value for {key}")
             raise ValueError("Unknown decision option")
     if "action" not in props:
         obj["action"] = ""
@@ -166,24 +182,24 @@ def _decision(raw, schema, pending):
     ref = obj["offer_id"] if operation != "offer" else ""
     if operation != "offer":
         if not ref:
-            raise ValueError("Missing incoming offer")
+            raise InvalidTrade("Choose a pending offer_id to respond to an offer")
         target = next(o["sender"] for o in pending if o["id"] == ref)
     if not target:
-        raise ValueError("Missing trade partner")
+        raise InvalidTrade("Missing target. Select a participant ID and give or want an item, or choose Give 1 for a direct gift.")
     trade = dict(operation=operation, target=target, offer_id=ref, give={}, want={})
     if operation in ("offer", "counter"):
         for key in ("give", "want"):
             if not isinstance(obj[key], list):
-                raise ValueError("Invalid trade terms")
+                raise InvalidTrade("Invalid trade terms")
             for row in obj[key]:
                 if (type(row) is not dict or set(row) != {"item", "quantity"}
                         or row["item"] not in props[key]["items"]["properties"]["item"]["enum"]
                         or type(row["quantity"]) is not int or not 1 <= row["quantity"] <= 1000000
                         or row["item"] in trade[key]):
-                    raise ValueError("Invalid trade item")
+                    raise InvalidTrade("Use each item ID once with a positive whole quantity")
                 trade[key][row["item"]] = row["quantity"]
         if not (trade["give"] or trade["want"]):
-            raise ValueError("Empty trade")
+            raise InvalidTrade("An offer needs an item in give or want")
     result["trade"] = trade
     return result
 
@@ -303,12 +319,15 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     """Project a single pre-filtered view and return a validated decision, without applying it."""
     context, others, incoming = _projection(npc, world, people, objects, session)
     allow_trade=not session.get("public") and len(session.get("players",[]))<=1 and not session.get("ambient")
-    schema = _schema(others, incoming if allow_trade else [], [obj["id"] for obj in objects] if allow_trade else [])
+    tradeable = [obj["id"] for obj in objects
+                 if obj.get("tradeable", True) and obj.get("portable", True)
+                 and not obj.get("unique")]
+    schema = _schema(others, incoming if allow_trade else [], tradeable if allow_trade else [])
     moves=world.get("options",{})
     if moves:
         context["available_choices"]=list(moves)
         schema=_object({"travel":_choice(list(moves)), **schema["properties"]})
-        if any(op=="suggest" or op=="item" and target["op"] in ("write","append") for op,target in moves.values()):
+        if any(op in ("suggest","quest_offer") or op=="item" and target["op"] in ("write","append") for op,target in moves.values()):
             schema["properties"]["writing"]={"type":"string"}
             schema["required"].append("writing")
     if "public" in session:context["visibility"]="public" if session.get("public") else "private"
@@ -316,6 +335,10 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     system = role + "\nWorld rules: " + world.get("rules", "") + "\nCharacter rules: " + npc.get("rules", "")
     if moves:
         system += "\n" + _TRAVEL
+    if "quest_journal" in npc.get("physical", {}):
+        system += "\nYour quest_journal is verified progress. Quest offers are optional. Choose whether to accept, decline, abandon or pursue them. Use the actual transfer choice to give items. Speech alone cannot transfer an item."
+    if any(op == "quest_offer" for op, _ in moves.values()):
+        system += '\nTo propose a quest, select Offer quest and use writing for a JSON array of steps such as [{"kind":"visit","target":"Harbour"}]. Use names from quest_choices. Kinds: visit (target place), meet (target person), message (target person, message), obtain (item), deliver (item, target person). Use goal or speech for title.'
     if "target" in schema["properties"]:
         system += "\n" + _TRADE
     if session.get("ambient") or session.get("reply_to"):

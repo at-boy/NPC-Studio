@@ -18,6 +18,17 @@ def evidence(d, p, s, row, heard):
     if op == "private" and not row["failed"]:
         observed += f" with {d['npcs'][s['reply_to']]['name']}"
     facts = {"result": dict(kind="observed", source="outcome", text=observed[:500])}
+    # A direct gift can arrive outside the recipient's turn. Offer the newest
+    # receipt once, using the same audience boundary as recent_results.
+    latest = (p.get("feedback") or [{}])[-1]
+    audience = set(s.get("active", [])) | set(s.get("players", []))
+    if latest.get("receipt") and (
+        not p.get("private")
+        or (not s.get("public") and set(latest["group"]) == audience)
+    ):
+        facts["receipt"] = dict(
+            kind="observed", source="outcome", text=latest["text"][:500]
+        )
     if row["item_op"] == "read" and not row["failed"]:
         _, _, contents = p.get("observation", {}).get("text", "").partition("\n")
         if contents:
