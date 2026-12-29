@@ -173,7 +173,40 @@ function clockPanel(){
 function eventPlace(id){
   return id?(data.world.locations.find(x=>x.id===id)?.name||"Former location"):(data.world.experiment?"Town Square":data.world.name);
 }
-function eventCard(e){
+// Use the full admin timeline in commit order, before applying filters or pagination.
+function conversations(rows){
+  const groups=new Map();
+  for(const e of rows){
+    if(e.session&&e.operation==="private"&&!e.failed)groups.set(e.session,{turns:[],names:[]});
+  }
+  for(const e of rows)groups.get(e.session)?.turns.push(e);
+  for(const s of data.sessions||[]){
+    const group=groups.get(s.id);
+    if(group)group.names=(s.npcs||[]).map(passport);
+  }
+  for(const group of groups.values()){
+    if(!group.names.length)group.names=[...new Set(group.turns.map(t=>t.npc).filter(Boolean))].map(passport);
+  }
+  return groups;
+}
+function eventOutcome(e){
+  return `<p>${esc(e.outcome||"No outcome recorded.")}</p>
+    <div class="inline">
+      ${e.log?button("View model exchange","log",e.log):""}
+      ${e.experience_log?button("Memory decision","log",e.experience_log):""}
+    </div>
+    ${e.memory_kinds?.length?`<small>Saved · ${esc(e.memory_kinds.join(", "))}</small>`:""}`;
+}
+function conversationDetail(group,selected){
+  return `<strong class="eyebrow">Private conversation · ${esc(group.names.join(" and "))}</strong>
+    <small>All recorded turns in order, including those outside the filters.</small>
+    ${group.turns.map((t,i)=>`<article class="card stack">
+      <small>Turn ${i+1} · ${esc(stamp(t.at))}${t.id===selected?" · Selected event":""}</small>
+      <strong>${esc(t.npc?passport(t.npc):"World")} · ${esc(t.summary)}</strong>
+      ${eventOutcome(t)}
+    </article>`).join("")}`;
+}
+function eventCard(e,group){
   const destination=e.destination!=null&&e.destination!==e.location?" → "+eventPlace(e.destination):"";
   return `<details class="event" data-event="${esc(e.id)}">
     <summary>
@@ -185,11 +218,7 @@ function eventCard(e){
       </span>
     </summary>
     <div class="event-detail">
-      <strong class="eyebrow">Outcome</strong>
-      <p>${esc(e.outcome||"No outcome recorded.")}</p>
-      ${e.log?button("View model exchange","log",e.log):""}
-      ${e.experience_log?button("Memory decision","log",e.experience_log):""}
-      ${e.memory_kinds?.length?`<small>Saved · ${esc(e.memory_kinds.join(", "))}</small>`:""}
+      ${group?conversationDetail(group,e.id):'<strong class="eyebrow">Outcome</strong>'+eventOutcome(e)}
     </div>
   </details>`;
 }
@@ -238,7 +267,9 @@ function setupTimeline(){
       (!from.value||e.at.slice(0,10)>=from.value)&&(!to.value||e.at.slice(0,10)<=to.value)
     ).reverse().sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
     const visible=matches.slice(0,limit);
-    const signature=JSON.stringify(visible);
+    const groups=conversations(rows);
+    const record=e=>JSON.stringify([e,groups.get(e.session)]);
+    const signature=JSON.stringify(visible.map(record));
     const chosen=actors.size+[type.value,place.value!=="*",from.value,to.value].filter(Boolean).length;
     $("#timeline-active").textContent=chosen?" · "+chosen+" selected":"";
     $("#timeline-count").textContent=matches.length+" of "+rows.length+" events";
@@ -260,12 +291,13 @@ function setupTimeline(){
         fragment.append(heading);
       }
       const node=old.get(e.id);
-      if(node&&node.dataset.record===JSON.stringify(e))fragment.append(node);
+      if(node&&node.dataset.record===record(e))fragment.append(node);
       else{
         const template=document.createElement("template");
-        template.innerHTML=eventCard(e);
+        template.innerHTML=eventCard(e,groups.get(e.session));
         const card=template.content.firstElementChild;
-        card.dataset.record=JSON.stringify(e);
+        card.dataset.record=record(e);
+        card.open=!!node?.open;
         fragment.append(card);
       }
     }
@@ -365,6 +397,7 @@ function worldEditor(body,w){
       <h2>Time and activity</h2>
       <div class="grid">
         ${field("speed","World speed · multiple of real time",w.speed??1,"number","required min=0.1 max=1000 step=any")}
+        ${field("conversation_limit","Spontaneous private chat · maximum speaker turns",w.conversation_limit??12,"number","required min=3 max=100 step=1")}
         ${field("idle_minutes","Idle time per resident · world minutes",w.idle_minutes??30,"number","required min=1 max=1440 step=1")}
       </div>
       ${check("autonomous","Allow autonomous NPC decisions in the background",w.autonomous!==false)}
@@ -826,7 +859,7 @@ async function save(form){
   if(kind==="locations"||kind==="events"||kind==="routes")return applyLore(kind,body);
   if(kind==="create"&&!canLeave())return;
   if(kind==="world"){
-    body={...body,...draft,autonomous:fd.has("autonomous"),speed:Number(body.speed),idle_minutes:Number(body.idle_minutes)};
+    body={...body,...draft,autonomous:fd.has("autonomous"),speed:Number(body.speed),idle_minutes:Number(body.idle_minutes),conversation_limit:Number(body.conversation_limit)};
     const fresh=await request(base()+"state");
     if(Object.keys(body).some(k=>JSON.stringify(fresh.world[k])!==JSON.stringify(data.world[k]))){
       throw Error("The world changed while you were editing. Copy your changes and refresh.");
