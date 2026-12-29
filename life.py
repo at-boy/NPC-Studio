@@ -1,0 +1,328 @@
+"""Integration boundaries between characters, physical state and model requests."""
+
+from copy import deepcopy
+from fastapi import HTTPException
+import estate
+import goods
+import roads
+import sleep
+from domain import available_npc, person, require, text
+from store import uid, now
+
+
+def initialize(d):
+    d.setdefault("items", {})
+    for p in d["npcs"].values():
+        init_npc(d["world"], p)
+
+
+def init_npc(w, p):
+    if "clock_real" not in w:
+        roads.init(w)
+    p.setdefault("status", "released")
+    p.setdefault("home", "")
+    p.setdefault("proposal", None)
+    p.setdefault("permanent", [])
+    p.setdefault("important", {})
+    p.setdefault("important_groups", {})
+    p.setdefault("wakeable", False)
+    p.setdefault("berth", "")
+    p.setdefault("archive", [])
+    p.setdefault("sleep_history", [])
+    p.setdefault("location", "")
+    if p["status"] == "released":
+        sleep.init(w, p)
+
+
+def admin_fields(d, p, b):
+    init_npc(d["world"], p)
+    entries = b.get("permanent", p["permanent"])
+    require(isinstance(entries, list), "Permanent memories must be a list")
+    p["permanent"] = [text(v, 4000, True) for v in entries]
+    p["wakeable"] = b.get("wakeable", p["wakeable"])
+    require(type(p["wakeable"]) == bool)
+    p["berth"] = text(b.get("berth", p["berth"]), 80)
+    require(
+        not p["berth"] or any(l["id"] == p["berth"] for l in d["world"]["locations"]),
+        "Unknown berth",
+    )
+    if "important" in b:
+        require(isinstance(b["important"], dict))
+        updated, groups = {}, {}
+        for key, rows in b["important"].items():
+            require(
+                person(d, key)
+                and key != p["id"]
+                and isinstance(rows, list)
+                and len(rows) <= 5,
+                "Use up to five important memories per person",
+            )
+            if not rows:
+                continue
+            updated[key] = [text(v, 2000, True) for v in rows]
+            old = p["important"].get(key, [])
+            origins = p["important_groups"].get(key, [])
+            sources = b.get("note_sources", {})
+            require(isinstance(sources, dict))
+            indices = sources.get(key)
+            if indices is None:
+                # Plain API edits are safe if provenance is uniform or notes are unchanged.
+                if len({tuple(sorted(g)) for g in origins}) > 1:
+                    require(
+                        updated[key] == old,
+                        "Include note_sources to edit notes from different groups",
+                        409,
+                    )
+                indices = [i if i < len(old) else None for i in range(len(rows))]
+            require(isinstance(indices, list) and len(indices) == len(rows))
+            groups[key] = []
+            for index in indices:
+                require(
+                    index is None or (type(index) == int and 0 <= index < len(old)),
+                    "Invalid source note",
+                )
+                groups[key].append(
+                    origins[index]
+                    if index is not None and index < len(origins)
+                    else [p["id"], key]
+                )
+        p.update(important=updated, important_groups=groups)
+
+
+def protect(d, revised):
+    """The location editor cannot detach a home, strand belongings or smuggle guests."""
+    w = d["world"]
+    previous = {l["id"]: l for l in w["locations"]}
+    fresh = {l["id"]: l for l in revised}
+    for key, l in previous.items():
+        if l.get("home_owner"):
+            require(key in fresh, "A released home cannot be removed", 409)
+            require(
+                fresh[key]["parent"] == l.get("parent", ""),
+                "Homes cannot be relocated",
+                409,
+            )
+            fresh[key]["home_owner"] = l["home_owner"]
+    candidate = dict(w, locations=revised)
+    for key, l in fresh.items():
+        if l.get("home_owner"):
+            require(
+                not estate.owner(candidate, l["parent"])
+                and not roads._aboard(fresh, key),
+                "Homes cannot be carried by vehicles",
+            )
+        if key in previous:
+            require(
+                estate.owner(candidate, key) == estate.owner(w, key),
+                "Cannot move locations across private home boundaries",
+                409,
+            )
+        if estate.owner(candidate, key):
+            require(not l.get("vehicle"), "A home cannot contain a vehicle")
+    for p in d["npcs"].values():
+        require(
+            not p.get("berth") or p["berth"] in fresh,
+            "Reassign sleeping berths before removing this location",
+            409,
+        )
+    for item in d["items"].values():
+        holder = item["holder"]
+        if holder.startswith("place:") and holder != "place:":
+            require(
+                holder[6:] in fresh, "Move the items out of this location first", 409
+            )
+
+
+def public_world(d, u, world):
+    w = d["world"]
+
+    def visible(i):
+        host = estate.owner(w, i)
+        return not host or (u and u.get("guest_of") == host)
+
+    world["locations"] = [
+        l
+        if visible(l["id"])
+        else dict(
+            id=l["id"],
+            name=l["name"],
+            parent=l.get("parent", ""),
+            description="",
+            environment="",
+        )
+        for l in world["locations"]
+        if visible(l["id"]) or l.get("home_owner")
+    ]
+    world["events"] = [e for e in world["events"] if visible(e["location"])]
+    world["exits"] = [i for i in world["exits"] if u and estate.allowed(d, u, i)]
+    return world
+
+
+def can_wake(w, p):
+    return (
+        p.get("wakeable", False)
+        and p.get("condition", {}).get("state") == "sleeping"
+        and sleep.aboard(w, p)
+    )
+
+
+def journal(d, p, b):
+    result = goods.act(d, p, b)
+    # Do not publish the text of private reading or documents in the chat.
+    key = uid()
+    d["transactions"][key] = dict(
+        actor=p["id"],
+        time=now(),
+        operation=b.get("op"),
+        item=b.get("id"),
+        target=b.get("target"),
+        result=result.get("id"),
+    )
+    p["revision"] = uid()
+    return result
+
+
+def options(d, p, s, ids, world):
+    w = d["world"]
+    actions = world["options"]
+    actions.update({"Stay": ("stay", "")})
+
+    def add(label, op, value=""):
+        name = label
+        count = 2
+        while name in actions:
+            name = f"{label} ({count})"
+            count += 1
+        actions[name] = (op, value)
+
+    for label, (op, key) in list(actions.items()):
+        if op == "move" and not estate.allowed(d, p, key):
+            del actions[label]
+    state = p.get("condition", {}).get("state", "awake")
+    fatigue = p.get("condition", {}).get("fatigue", 0)
+    p["physical"] = dict(
+        state=state,
+        fatigue=round(fatigue),
+        home="assigned" if p.get("home") else "private quarters",
+        aboard=sleep.aboard(w, p),
+    )
+    if state == "resting":
+        add("Finish resting", "rise")
+    else:
+        add("Rest here for a while", "rest")
+        add(
+            "Sleep aboard" if p["physical"]["aboard"] else "Return home and sleep",
+            "sleep",
+        )
+    if not p.get("item_proposal"):
+        add("Suggest a new object for admin approval", "suggest")
+    for i in s["players"]:
+        u = d["users"][i]
+        if estate.invitable(d, p, u):
+            add("Invite " + u["name"] + " to my home", "invite", i)
+        if u.get("guest_of") == p["id"]:
+            add("End the visit of " + u["name"], "dismiss", i)
+    for other in d["npcs"].values():
+        if other.get("location") == p["location"] and can_wake(w, other):
+            add("Wake " + other["name"], "wake", other["id"])
+    p["recollections"] = sleep.recall(p, ids, bool(s.get("public")))
+    observed = p.pop("observation", None)
+    if observed and (
+        not p.get("private")
+        or (not s.get("public") and set(observed["group"]) == set(ids))
+    ):
+        p["last_observation"] = observed["text"]
+    if s.get("public") and p.get("private"):
+        p.pop("last_observation", None)
+    # Keep model prompts bounded even when a room contains hundreds of props.
+    # Rotate through the full list on successive turns. Players get the full menu.
+    visible = goods.visible(d, p)
+    menu = list(goods.options(d, p).items())
+    start = p.get("object_cursor", 0) % max(1, len(menu))
+    budget = 1600
+    shown = set()
+    for label, body in menu[start:] + menu[:start]:
+        if state == "resting" and body["op"] == "use":
+            continue
+        if budget < len(label) + 6 or len(shown) >= 12:
+            break
+        budget -= len(label) + 6
+        shown.add(body["id"])
+        add(label, "item", body)
+    world["scene"]["belongings_and_surroundings"] = [
+        dict(
+            name=v["name"],
+            title=v["title"],
+            description=v["description"][:120],
+            open=v["open"],
+        )
+        for v in visible
+        if v["id"] in shown
+    ]
+
+
+def apply(d, p, s, op, target, choice):
+    w = d["world"]
+    if op in ("sleep", "rest", "rise"):
+        comfort = 0
+        if op == "sleep":
+            loc = (
+                (p.get("berth") or p["location"])
+                if sleep.aboard(w, p)
+                else p.get("home")
+            )
+            if sleep.aboard(w, p) and sleep._vehicle(
+                w, dict(location=loc)
+            ) != sleep._vehicle(w, p):
+                loc = p["location"]
+            if loc:
+                definitions = {o["id"]: o for o in w["objects"]}
+                comfort = max(
+                    [0]
+                    + [
+                        definitions[v["type"]].get("comfort", 0)
+                        for v in d["items"].values()
+                        if v["holder"] == "place:" + loc
+                        and v.get("owner") in ("", p["id"])
+                    ]
+                )
+        sleep.begin(w, p, op, comfort)
+        if op == "sleep":
+            choice["leave"] = True
+    elif op == "suggest":
+        name, _, description = text(choice.get("writing"), 3000, True).partition("\n")
+        p["item_proposal"] = dict(
+            id=uid(),
+            time=now(),
+            name=text(name, 100, True),
+            description=description.strip(),
+        )
+    elif op == "invite":
+        estate.invite(d, p, d["users"][target])
+    elif op == "dismiss":
+        d["users"][target]["guest_of"] = ""
+    elif op == "wake":
+        q = d["npcs"][target]
+        require(
+            p["location"] == q["location"] and can_wake(w, q),
+            "Cannot wake that character",
+            409,
+        )
+        sleep.wake(w, q)
+    elif op == "item":
+        body = dict(target)
+        if body["op"] in ("write", "append"):
+            body["text"] = choice.get("writing", "")
+        result = journal(d, p, body)
+        if result.get("comfort") and p["condition"]["state"] == "awake":
+            sleep.begin(w, p, "rest", result["comfort"])
+        content = (
+            result.get("message", "")
+            + "\n"
+            + "\n".join(f"{e['name']}: {e['text']}" for e in result.get("entries", []))
+        )
+        p["observation"] = dict(
+            text=content[:3500], group=[*s["players"], *s["active"]]
+        )
+    if op != "stay":
+        choice["trade"] = None

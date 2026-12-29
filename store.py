@@ -73,11 +73,17 @@ class Store:
             data = dict(
                 world=w, users={}, npcs={}, sessions={}, transactions={}, logs={}
             )
+            data["items"] = read(folder / "items.json", {})
             for kind in ("npcs", "users"):
                 for profile in folder.glob(kind + "/*/profile.json"):
                     p = read(profile)
                     for key in ["inventory"] + (NPC_FIELDS if kind == "npcs" else []):
                         p[key] = read(profile.parent / (key + ".json"))
+                    if kind == "npcs":
+                        for key in NPC_EXTRA:
+                            path = profile.parent / (key + ".json")
+                            if path.exists():
+                                p[key] = read(path)
                     data[kind][p["id"]] = p
             for path in folder.glob("sessions/*/session.json"):
                 s = read(path)
@@ -90,6 +96,16 @@ class Store:
         return result
 
 
+NPC_EXTRA = {
+    "permanent": [],
+    "important": {},
+    "important_groups": {},
+    "archive": [],
+    "sleep_history": [],
+    "condition": {},
+    "proposal": None,
+    "contacts": {},
+}
 NPC_FIELDS = [
     "backstory",
     "personality",
@@ -112,12 +128,18 @@ def documents(data):
             if k not in ("knowledge", "objects", "rules", "locations", "events")
         },
         "log-index": data["logs"],
+        "items": data.get("items", {}),
     }
     for key in ("knowledge", "objects", "rules", "locations", "events"):
         files[key] = w[key]
     for kind in ("users", "npcs"):
         fields = ["inventory"] + (NPC_FIELDS if kind == "npcs" else [])
         for key, person in data[kind].items():
+            fields = ["inventory"] + (
+                NPC_FIELDS + [k for k in NPC_EXTRA if k in person]
+                if kind == "npcs"
+                else []
+            )
             prefix = f"{kind}/{key}/"
             files[prefix + "profile"] = {
                 k: v for k, v in person.items() if k not in fields
@@ -163,6 +185,7 @@ def new_world(key, name):
             locations=[],
             events=[],
         ),
+        items={},
         users={},
         npcs={},
         sessions={},

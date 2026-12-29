@@ -347,6 +347,10 @@ function render(){
       <article class="card row"><div><h3>${esc(n.name)}</h3><small>${esc(n.home?where(n.home):n.proposal?"Awaiting approval · "+n.proposal.name:n.status==="draft"?"Draft · Needs a home":"Released · No home")}</small></div>${homeButton(n)}</article>`).join("")||empty("Create a character first.");
   }else if(tab==="Items"){
     body.innerHTML=itemList().map(i=>itemCard(i)).join("")||empty("Place an individual object in a location, inventory or container.");
+    for(const n of data.npcs.filter(x=>x.item_proposal)){
+      const o=n.item_proposal;
+      body.insertAdjacentHTML("afterbegin",`<article class="card row"><div><small>Suggested by ${esc(n.name)}</small><h3>${esc(o.name)}</h3></div>${button("Review suggestion","suggestion",n.id)}</article>`);
+    }
   }else if(tab==="Activity"){
     activity(body);
   }else if(tab==="Sessions"){
@@ -561,8 +565,8 @@ function npcEditor(n={}){
     ${details("Model override",provider(n.provider,true)+field("model","Model name · leave blank for default",n.model))}
   `,"npcs",n.id,"Save character");
   repeatRows($("#permanent"),m=>field("permanentText","Memory",m.note,"area","maxlength=4000"),(n.permanent||[]).map(note=>({note})));
-  if($("#important"))repeatRows($("#important"),m=>`<label>Person<select name="person">${people.map(p=>option(p.id,p.name,m.person)).join("")}</select></label>`+field("note","Note",m.note,"area","maxlength=2000"),
-    Object.entries(n.important||{}).flatMap(([person,notes])=>notes.map(note=>({person,note}))));
+  if($("#important"))repeatRows($("#important"),m=>`<input type="hidden" name="sourceNote" value="${m.index??""}"><label>Person<select ${m.index!=null?"disabled":""} name="person">${people.map(p=>option(p.id,p.name,m.person)).join("")}</select></label>`+field("note","Note",m.note,"area","maxlength=2000"),
+    Object.entries(n.important||{}).flatMap(([person,notes])=>notes.map((note,index)=>({person,note,index}))));
   repeatRows($("#schedule"),scheduleLine,n.schedule);
   $("#portrait").onchange=()=>{
     $("#file").value="";
@@ -618,6 +622,14 @@ async function command(cmd,id){
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
     case "npc":return npcEditor(data.npcs.find(n=>n.id===id));
+    case "suggestion":{
+      const o=npcById(id).item_proposal;
+      return popup("Suggested object",nameField(o.name)+field("description","Public description",o.description,"area")+attributes({})+"<small>Approval adds a type to Objects. Place individual copies under Items.</small>"+button("Reject suggestion","discard",id),"approve-item",id,"Approve type");
+    }
+    case "discard":{
+      await request(base()+"reject-item",{id,proposal_id:npcById(id).item_proposal.id});
+      modal.close();return load();
+    }
     case "object":{
       const o=data.objects.find(o=>o.id===id)||{};
       return popup(id?"Edit object":"New object",nameField(o.name)+field("description","Description · optional",o.description,"area")+attributes(o),"objects",id);
@@ -627,7 +639,7 @@ async function command(cmd,id){
       return popup(u.name+" · Inventory",inventory(u.inventory,u.id),"inventory",id);
     }
     case "start":{
-      const free=data.npcs.filter(n=>!n.busy&&n.status!=="draft");
+      const free=data.npcs.filter(n=>!n.busy&&n.status!=="draft"&&n.condition?.state!=="sleeping");
       const initial=free.find(n=>free.some(m=>m!==n&&m.location===n.location))?.location||"";
       popup("NPC conversation",`
         ${locationSelect(data.world.locations,initial,data.world.name)}
@@ -637,7 +649,7 @@ async function command(cmd,id){
         ${field("topic","Conversation topic","","area")}${field("max_rounds","Round limit",10,"number","required min=1 max=1000")}`,"sessions","","Create session");
       const picker=$("dialog [name=location]");
       picker.onchange=()=>{
-        const local=data.npcs.filter(n=>n.status!=="draft"&&(n.location||"")===picker.value);
+        const local=data.npcs.filter(n=>n.status!=="draft"&&n.condition?.state!=="sleeping"&&(n.location||"")===picker.value);
         $("#attendees").innerHTML=local.map(n=>`<label class="inline"><input type="checkbox" name="npcs" value="${esc(n.id)}" ${n.busy?"disabled":""}>${esc(n.name)}${n.busy?" · Busy":""}</label>`).join("")||empty("No characters at this location.");
       };
       return picker.onchange();
@@ -683,7 +695,8 @@ async function save(form){
     body={id:form.dataset.id,proposal:proposalValue()};
   }
   if(kind==="items")body.owner=form.elements.owner.value;
-  if(kind==="objects"){
+  if(kind==="approve-item")body.proposal_id=npcById(body.id).item_proposal.id;
+  if(kind==="objects"||kind==="approve-item"){
     for(const k of Object.keys(flags))body[k]=fd.has(k);
     body.comfort=Number(body.comfort);
   }
@@ -711,9 +724,9 @@ async function save(form){
   if(kind==="npcs"){
     body.wakeable=fd.has("wakeable");
     body.permanent=rowsValue($("#permanent"),body).map(m=>m.permanentText).filter(Boolean);
-    body.important={};
-    if($("#important"))for(const {person,note} of rowsValue($("#important"),body)){
-      if(note)(body.important[person]??=[]).push(note);
+    body.important={};body.note_sources={};
+    if($("#important"))for(const {person,note,sourceNote} of rowsValue($("#important"),body)){
+      if(note){(body.important[person]??=[]).push(note);(body.note_sources[person]??=[]).push(sourceNote===""?null:Number(sourceNote));}
     }
     body.schedule=rowsValue($("#schedule"),body).map(({appointment,...row})=>({...row,location:appointment}));
     const old=data.npcs.find(n=>n.id===body.id);
