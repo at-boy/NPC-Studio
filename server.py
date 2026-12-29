@@ -1394,6 +1394,9 @@ async def generate(wid, sid):
                         message(
                             s, dict(id="system", name="Travel"), action=error.detail
                         )
+                # Free turns and their private replies narrate only after execution.
+                if s.get("ambient") or s.get("reply_to"):
+                    choice["action"] = ""
                 choice.pop("memory", None)
                 market = apply(d, s, key, choice)
                 if market:
@@ -1412,7 +1415,12 @@ async def generate(wid, sid):
                         )
                     ]
                 )[-3:]
-                pending_memory.append((p, row, facts, audience))
+                draft = (
+                    activity.narration_draft(d, s, p)
+                    if (s.get("ambient") or s.get("reply_to")) and "document" not in facts
+                    else None
+                )
+                pending_memory.append((p, row, facts, audience, draft))
                 d["npcs"][key]["revision"] = uid()
             town.record(d, s, before)
             for key, choice in zip(ids, choices):
@@ -1454,8 +1462,9 @@ async def generate(wid, sid):
                             actor["revision"],
                             providers,
                             save,
+                            draft=draft,
                         )
-                        for actor, row, facts, group in pending_memory
+                        for actor, row, facts, group, draft in pending_memory
                     )
                 )
             finally:

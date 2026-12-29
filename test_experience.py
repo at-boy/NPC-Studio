@@ -30,7 +30,7 @@ def test_false_read_is_not_an_observation(client, monkeypatch):
     assert row["memory_status"] == "complete"
     assert [m["kind"] for m in events] == ["observed", "belief"]
     assert "Stayed in place" in events[0]["text"] and "secret" not in str(events)
-    assert "journal" in row["outcome"]
+    assert "journal" not in row["outcome"]
     assert events[0]["source_log"] == row["experience_log"]
     saved = client.post(W + "/admin/npcs", json=actor).json()
     assert saved["memories"] == events
