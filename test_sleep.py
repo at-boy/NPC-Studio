@@ -245,3 +245,27 @@ def test_bad_update_atomic(data, change):
     assert p == before
     reflect(data, p, dict(reflect=False, edits=[], people=[]))
     assert p["memories"] == before["memories"]
+
+
+@pytest.mark.parametrize(
+    "duration, expected", [(5, "inn"), (8, "cabin"), (12, "cabin")]
+)
+def test_offline_wake_before_landing(data, clock, duration, expected):
+    w, p = data["world"], data["npcs"]["ada"]
+    p.update(home="inn", location="vessel", berth="cabin")
+    at = roads.world_now(w)
+    w["journeys"] = [
+        dict(
+            vehicle="vessel",
+            start=at.isoformat(),
+            end=(at + timedelta(hours=duration)).isoformat(),
+            destination="",
+        )
+    ]
+    sleep.begin(w, p, "sleep")
+    w, p = json.loads(json.dumps([w, p]))
+    clock(13)
+    roads.tick(w)
+    sleep.advance(w, p)
+    assert p["condition"]["state"] == "awake"
+    assert p["location"] == expected

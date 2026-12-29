@@ -77,6 +77,7 @@ def _start(w, p, mode, stamp, comfort, forced=False):
             wake_at=c["wake_at"],
             location=p.get("location", ""),
             vehicle=_vehicle(w, p),
+            arrival=roads._active(w).get(_vehicle(w, p), {}).get("end"),
             forced=forced,
             comfort=comfort,
         )
@@ -122,7 +123,11 @@ def advance(w, p, *, exact=False):
             and not aboard(w, p)
             and not entry.get("landed")
         ):
-            _bed(w, p)
+            # Replaying arrivals after downtime may have advanced the vehicle
+            # beyond this nap. Return home only if still asleep on arrival.
+            arrival = entry.get("arrival")
+            if not arrival or datetime.fromisoformat(arrival) < end:
+                _bed(w, p)
             entry["landed"] = True
             exact = True
         if not entry.get("opportunity") and stamp - datetime.fromisoformat(
