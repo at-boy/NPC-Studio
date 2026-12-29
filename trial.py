@@ -8,13 +8,24 @@ import domain
 from store import trial_time
 
 
-def choose(d):
+def spent(d):
+    e = d["world"].get("experiment", {})
+    if e.get("step") != 0.5:
+        return set()
+    return set(e.get("served", [])) | {
+        k for k, p in d["npcs"].items()
+        if p["condition"]["state"] != "awake"
+    }
+
+
+def choose(d, excluded=()):
     # Oldest opportunity first, with one actor per place in a concurrent batch.
     selected = {}
+    busy = domain.occupied(d) | set(excluded)
     for p in sorted(
         d["npcs"].values(), key=lambda p: (p.get("last_free_turn", ""), p["name"])
     ):
-        if domain.available_npc(p) and p["id"] not in domain.occupied(d):
+        if domain.available_npc(p) and p["id"] not in busy:
             selected.setdefault(p["location"], p["id"])
     return list(selected.values())[:3]
 
@@ -42,7 +53,17 @@ async def run(d, api):
         api.save(d)
         while e["hours"] < e["duration"]:
             await settle(d, api)
-            if e["hours"] % e["step"] == 0 and e.get("last_batch") != e["hours"]:
+            half = e["step"] == 0.5
+            if half and e["hours"]:
+                while actors := choose(d, spent(d)):
+                    e.setdefault("served", []).extend(actors)
+                    jobs = []
+                    for key in actors:
+                        view = api.think(d, key)
+                        jobs.append(api.tasks[view["id"]])
+                    await asyncio.gather(*jobs)
+                    api.save(d)
+            elif not half and e["hours"] % e["step"] == 0 and e.get("last_batch") != e["hours"]:
                 actors = choose(d)
                 jobs = []
                 e["last_batch"] = e["hours"]
@@ -51,7 +72,9 @@ async def run(d, api):
                     jobs.append(api.tasks[view["id"]])
                 await asyncio.gather(*jobs)
                 api.save(d)
-            e["hours"] += 1
+            if half:
+                e["served"] = [k for k,p in d["npcs"].items() if p["condition"]["state"] != "awake"]
+            e["hours"] += 0.5 if half else 1
             w["clock_world"] = (
                 datetime.fromisoformat(e["start"]).astimezone(timezone.utc)
                 + timedelta(hours=e["hours"])
