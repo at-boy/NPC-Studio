@@ -540,7 +540,7 @@ function render(){
   }else if(tab==="World"){
     worldEditor(body,data.world);
   }else if(tab==="Model logs"){
-    body.innerHTML=data.logs.slice().sort((a,b)=>b.time.localeCompare(a.time)).map(l=>`<div class="card row"><div><strong>${esc(passport(l.npc))}</strong> · ${esc(when(l.time))}<br><small>${esc(l.id)}</small></div>${button("Inspect","log",l.id)}</div>`).join("")||empty("Model calls will appear here.");
+    body.innerHTML=data.logs.slice().sort((a,b)=>b.time.localeCompare(a.time)).map(modelLogCard).join("")||empty("Model calls will appear here.");
   }else{
     const p=data.providers;
     body.innerHTML=`<div class="grid"><form class="card stack" data-form="providers"><h2>Model defaults</h2>
@@ -548,6 +548,48 @@ function render(){
       <form method="post" class="card stack" data-form="password"><h2>Change password</h2>
       ${field("password","New administrator password","","password","required autocomplete=new-password")}${field("confirm","Repeat new password","","password","required autocomplete=new-password")}${submit("Change password")}</form></div>`;
   }
+}
+const metricFormat=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
+const metric=(value,unit="")=>Number.isFinite(value)?metricFormat.format(value)+unit:"Unavailable";
+const elapsed=value=>value>=1000?metric(value/1000," s"):metric(value," ms");
+function modelLogCard(l){
+  const m=l.metrics;
+  const stats=m?[
+    ["Time",elapsed(m.elapsed_ms)],["First text",elapsed(m.first_content_ms)],
+    ["Input",metric(m.prompt_tokens," tokens")],["Output",metric(m.output_tokens," tokens")],
+    ["Speed",metric(m.tokens_per_second," tokens/s")],
+    [m.reconstructed?"Est. request":"Request",metric(m.request_bytes," B")],
+    ["Response",metric(m.response_bytes," B")]
+  ].filter(([,v])=>v!=="Unavailable").map(([label,v])=>`<small>${label} <strong>${esc(v)}</strong></small>`).join(""):"";
+  return `<article class="card">
+    <div class="row"><div><strong>${esc(passport(l.npc))}</strong> · ${esc(when(l.time))}
+      <br><small>${esc([l.purpose,l.status,l.id].filter(Boolean).join(" · "))}</small></div>
+      ${button("Inspect","log",l.id)}</div>
+    <div class="inline">${stats||"<small>Summary unavailable · Inspect for recorded details</small>"}</div>
+  </article>`;
+}
+function modelMetrics(m){
+  if(!m)return empty("Metrics unavailable for this exchange.");
+  const groups=[
+    ["Timing",[
+      ["Elapsed",elapsed(m.elapsed_ms)],["First model text",elapsed(m.first_content_ms)],
+      ["Provider time",elapsed(m.provider_ms)],["Prompt processing",elapsed(m.prompt_ms)],
+      ["Generation",elapsed(m.generation_ms)],["Generation speed",metric(m.tokens_per_second," tokens/s")]
+    ]],
+    ["Tokens",[
+      ["Input total",metric(m.prompt_tokens)],["Processed",metric(m.processed_tokens)],["Cached",metric(m.cached_tokens)],
+      ["Output",metric(m.output_tokens)],["Output limit",metric(m.max_tokens)]
+    ]],
+    ["Transfer",[
+      [m.reconstructed?"Request (estimated)":"Request",metric(m.request_bytes," B")],
+      ["Saved response text",metric(m.response_bytes," B")],["Downloaded HTTP body",metric(m.stream_bytes," B")],
+      ["HTTP status",Number.isFinite(m.http_status)?String(m.http_status):"Unavailable"]
+    ]]
+  ];
+  return `${m.reconstructed?"<small>Reconstructed from the saved exchange. Request size is estimated.</small>":""}
+    <div class="grid">${groups.map(([name,rows])=>`<section class="card">
+      <h3>${name}</h3>${rows.map(([key,value])=>`<div class="row"><small>${key}</small><strong>${esc(value)}</strong></div>`).join("")}
+    </section>`).join("")}</div>`;
 }
 function sessionName(s){
   const names=s.player_names||s.players?.map(passport)||[];
@@ -832,7 +874,7 @@ async function command(cmd,id){
     }
     case "log":{
       const detail=await request(base()+"logs/"+encodeURIComponent(id));
-      return popup("Model exchange",`<pre>${esc(JSON.stringify(detail,null,2))}</pre>`);
+      return popup("Model exchange",`${modelMetrics(detail.metrics)}<h3>Raw exchange</h3><pre>${esc(JSON.stringify(detail,null,2))}</pre>`);
     }
     case "back":selected="";return load();
     case "session":selected=id;return load();
