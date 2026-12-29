@@ -70,6 +70,17 @@ def result(d, p, s, choice, start, log, error=""):
         outcome = "Journey started"
     elif op == "suggest":
         outcome = "Awaiting administrator review"
+    if choice.get("market"):
+        outcome = choice["market"]
+        summary = "Trade"
+        kind = "Trade"
+    if op in ("invite", "dismiss", "wake") and not error:
+        other = (d["npcs"] if op == "wake" else d["users"])[target]["name"]
+        outcome = {
+            "invite": "Invited ",
+            "dismiss": "Ended visit of ",
+            "wake": "Awakened ",
+        }[op] + other
     if error:
         outcome = "Not completed · " + error
     details = [outcome]
@@ -77,8 +88,6 @@ def result(d, p, s, choice, start, log, error=""):
         details.append("Said: " + choice["speech"])
     if choice.get("action"):
         details.append("Gesture: " + choice["action"])
-    if choice.get("memory"):
-        details.append("Memory saved")
     if (
         choice.get("relationship_id") in s["active"] + s["players"]
         and choice.get("relationship")
@@ -87,7 +96,7 @@ def result(d, p, s, choice, start, log, error=""):
         details.append("Relationship updated")
     if choice.get("goal"):
         details.append("Goal updated")
-    record(
+    return record(
         d,
         kind,
         summary,

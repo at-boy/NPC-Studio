@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from time import time
 
-import engine, estate, goods, life, sleep
+import engine, estate, goods, life, sleep, experience
 from domain import available_npc
 import community as town
 import roads
@@ -795,6 +795,14 @@ def edit_npc(d, b):
                 time=text(m.get("time", now())),
             )
         )
+    old = {
+        (m["session"], m["time"], tuple(m["participants"]), m["text"]): m
+        for m in p["memories"]
+        if "session" in m and "time" in m
+    }
+    for i, m in enumerate(updated):
+        k = (m["session"], m["time"], tuple(m["participants"]), m["text"])
+        updated[i] = old.get(k, dict(m, kind="belief", source="admin"))
     p.update(memories=updated, revision=uid())
     p["schedule"] = roads.schedule(d["world"], b.get("schedule", p.get("schedule", [])))
     life.admin_fields(d, p, b)
@@ -1169,6 +1177,14 @@ def inputs(d, s, key, instant=None):
     town.enrich(world, world["scene"], p["location"])
     world["options"] = town.choices(d, p, s, world["scene"])
     life.options(d, p, s, ids, world)
+    # Recent physical feedback is short-lived context, independent of durable memories.
+    if not p.get("private") or not s.get("public"):
+        p["physical"]["recent_results"] = [
+            r["text"]
+            for r in p.get("feedback", [])
+            if not p.get("private") or set(ids) == set(r["group"])
+        ]
+
     if s.get("public"):
         heard = [m for m in s["messages"] if key in m.get("heard", [])]
         if s.get("ambient"):
@@ -1199,6 +1215,8 @@ async def generate(wid, sid):
             streams[sid] = {}
             logs = {}
             inputs_menu = {}
+            heard_by = {}
+            pending_memory = []
 
             async def one(i):
                 log = logs[i] = dict(id=uid(), npc=i, session=sid, time=now())
@@ -1236,6 +1254,7 @@ async def generate(wid, sid):
                     else:
                         args = deepcopy(inputs(d, s, i, instant))
                         inputs_menu[i] = args[1]["options"]
+                        heard_by[i] = args[4]["messages"][-24:]
                         choice = await engine.decide(*args, partial, log)
                         choice["selected"] = args[1]["options"].get(
                             choice.get("travel"), ("stay", "")
@@ -1330,6 +1349,7 @@ async def generate(wid, sid):
                             s["error"],
                         )
                         continue
+                    sleep.contact(d["world"], p, [target])
                     s["active"].append(target)
                     s["npcs"].append(target)
                     s.update(ambient=False, reply_to=target, max_rounds=2)
@@ -1351,8 +1371,25 @@ async def generate(wid, sid):
                         message(
                             s, dict(id="system", name="Travel"), action=error.detail
                         )
-                apply(d, s, key, choice)
-                activity.result(d, p, s, choice, start, logs[key]["id"], problem)
+                choice.pop("memory", None)
+                market = apply(d, s, key, choice)
+                if market:
+                    choice["market"] = market
+                    if market.startswith("No exchange."):
+                        problem = market
+                row = activity.result(d, p, s, choice, start, logs[key]["id"], problem)
+                facts = experience.evidence(d, p, s, row, heard_by[key])
+                audience = list(dict.fromkeys([*s["active"], *s["players"]]))
+                p["feedback"] = (
+                    p.get("feedback", [])
+                    + [
+                        dict(
+                            group=audience,
+                            text=f"{row['at']} · {facts['result']['text']} · fatigue {p['condition']['fatigue']:.0f}",
+                        )
+                    ]
+                )[-3:]
+                pending_memory.append((p, row, facts, audience))
                 d["npcs"][key]["revision"] = uid()
             town.record(d, s, before)
             for key, choice in zip(ids, choices):
@@ -1378,6 +1415,28 @@ async def generate(wid, sid):
                 s["active"] = []
             reconcile(d)
             save(d)
+            # Durable action first. The model may decline to retain any of the results.
+            reserved = {actor["id"] for actor, *_ in pending_memory}
+            d.setdefault("_remembering", set()).update(reserved)
+            try:
+                await asyncio.gather(
+                    *(
+                        experience.commit(
+                            d,
+                            actor,
+                            sid,
+                            row,
+                            facts,
+                            group,
+                            actor["revision"],
+                            providers,
+                            save,
+                        )
+                        for actor, row, facts, group in pending_memory
+                    )
+                )
+            finally:
+                d["_remembering"].difference_update(reserved)
             if s.get("reply_to") and s["status"] == "open" and s["round"] == 1:
                 continue
             if sid not in automatic or s["status"] == "ended":

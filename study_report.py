@@ -55,7 +55,13 @@ def summarize(folder):
             )
         if not (row.get("failed") and row["operation"] == "private"):
             counts["spoke"] += int(bool(choice.get("speech")))
-            counts["memories"] += int("Memory saved" in row["outcome"].splitlines())
+            counts["memories"] += (
+                len(row["memory_kinds"])
+                if "memory_kinds" in row
+                else int("Memory saved" in row["outcome"].splitlines())
+            )
+            for kind in row.get("memory_kinds", []):
+                counts["memory." + kind] += 1
             counts["relationships"] += int(
                 "Relationship updated" in row["outcome"].splitlines()
             )
@@ -110,7 +116,7 @@ def summarize(folder):
         )
         runs[p["name"]] = longest
     complete = e["status"] == "complete"
-    links = [r["log"] for r in timeline if r.get("log")]
+    links = [r[k] for r in timeline for k in ("log", "experience_log") if r.get(k)]
     return dict(
         experiment=e,
         events=len(timeline),

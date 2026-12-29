@@ -136,6 +136,11 @@ def test_multiple_missed_nights_bounded(data, clock):
 def reflect(d, p, result, inspect=lambda _: None):
     def answer(request):
         body = json.loads(request.content)
+        schema = body["response_format"]["json_schema"]["schema"]
+        assert (
+            set(schema["required"]) == set(schema["properties"]) == {"edits", "people"}
+        )
+        assert not schema["additionalProperties"]
         inspect(json.loads(body["messages"][1]["content"]))
         return stream(result)
 
@@ -157,7 +162,7 @@ def test_review_only_one_group_preserves_sources_and_recall(data, clock):
         )
 
     p["memories"] = [
-        note("ben", "Map"),
+        dict(note("ben", "Map"), kind="observed", source="receipt-1"),
         note("ben", "Long trip"),
         note("fay", "Secret"),
     ]
@@ -167,16 +172,19 @@ def test_review_only_one_group_preserves_sources_and_recall(data, clock):
     clock(24 * 182)
 
     def inspect(context):
+        assert context["episodes"] == {
+            "0": dict(kind="observed", text="Map"),
+            "1": dict(kind="unverified", text="Long trip"),
+        }
         assert context["people"]["ben"]["days_absent"] == 182
         assert context["permanent"] == p["permanent"]
         assert "Secret" not in str(context) and "Spy" not in str(context)
 
     before = deepcopy(p)
-    reflect(
+    result = reflect(
         data,
         p,
         dict(
-            reflect=True,
             edits=[
                 dict(reference="0", replacement="Trip map"),
                 dict(reference="1", replacement=""),
@@ -187,9 +195,15 @@ def test_review_only_one_group_preserves_sources_and_recall(data, clock):
         ),
         inspect,
     )
+    assert result["reflect"] is True
     assert p["archive"][:2] == before["memories"][:2]
     assert p["memories"] == [
-        dict(before["memories"][0], text="Trip map"),
+        dict(
+            before["memories"][0],
+            text="Trip map",
+            kind="belief",
+            source_kind="observed",
+        ),
         before["memories"][2],
     ]
     assert p["relationships"] == {"fay": "Spy"}
@@ -211,7 +225,6 @@ def test_update_remove_notes_and_protect_admin_relationship(data):
             data,
             p,
             dict(
-                reflect=True,
                 edits=[],
                 people=[dict(person="ben", notes=notes, forget_relationship=True)],
             ),
@@ -237,13 +250,12 @@ def test_bad_update_atomic(data, change):
             data,
             p,
             dict(
-                reflect=True,
                 edits=[dict(reference="0", replacement="")],
                 people=[change],
             ),
         )
     assert p == before
-    reflect(data, p, dict(reflect=False, edits=[], people=[]))
+    assert reflect(data, p, dict(edits=[], people=[]))["reflect"] is False
     assert p["memories"] == before["memories"]
 
 
@@ -269,3 +281,57 @@ def test_offline_wake_before_landing(data, clock, duration, expected):
     sleep.advance(w, p)
     assert p["condition"]["state"] == "awake"
     assert p["location"] == expected
+
+
+@pytest.mark.parametrize(
+    "old_reply",
+    [
+        dict(
+            reflect=False,
+            edits=[],
+            people=[dict(person="ben", notes=[], forget_relationship=True)],
+        ),
+        dict(
+            reflect=False,
+            edits=[dict(reference="0", replacement="")],
+            people=[dict(person="ben", notes=["Claim"], forget_relationship=False)],
+        ),
+        dict(reflect=True, edits=[], people=[]),
+    ],
+)
+def test_old_reflection_boolean_is_rejected_atomically(data, old_reply):
+    p = data["npcs"]["ada"]
+    p.update(
+        memories=[dict(text="Keep", kind="observed", participants=["ada", "ben"])],
+        relationships={"ben": "Friend"},
+        relationship_groups={"ben": ["ada", "ben"]},
+    )
+    before = deepcopy(p)
+    with pytest.raises(ValueError):
+        reflect(data, p, old_reply)
+    assert p == before
+
+
+def test_identical_edit_preserves_provenance_and_rewrites_stay_uncertain(data):
+    p = data["npcs"]["ada"]
+    original = dict(
+        text="Ben said the boat sank",
+        kind="hearsay",
+        participants=["ada", "ben"],
+        source="msg-1",
+    )
+    p["memories"] = [original.copy()]
+
+    def rewrite(value):
+        return reflect(
+            data, p, dict(edits=[dict(reference="0", replacement=value)], people=[])
+        )
+
+    rewrite(original["text"])
+    assert p["memories"] == [original] and p["archive"] == []
+    rewrite("The boat sank")
+    first = dict(original, text="The boat sank", kind="belief", source_kind="hearsay")
+    assert p["memories"] == [first]
+    rewrite("The vessel sank")
+    assert p["memories"] == [dict(first, text="The vessel sank")]
+    assert p["archive"] == [original, first]

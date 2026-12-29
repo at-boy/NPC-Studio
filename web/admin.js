@@ -188,6 +188,8 @@ function eventCard(e){
       <strong class="eyebrow">Outcome</strong>
       <p>${esc(e.outcome||"No outcome recorded.")}</p>
       ${e.log?button("View model exchange","log",e.log):""}
+      ${e.experience_log?button("Memory decision","log",e.experience_log):""}
+      ${e.memory_kinds?.length?`<small>Saved · ${esc(e.memory_kinds.join(", "))}</small>`:""}
     </div>
   </details>`;
 }
@@ -667,7 +669,7 @@ function inventory(inv={},id){
 function npcEditor(n={}){
   const people=[...data.npcs.filter(p=>p.id!==n.id),...data.users];
   const relations=people.map(o=>field("rel-"+o.id,esc(o.name)+(data.users.includes(o)?" · User":" · NPC"),n.relationships?.[o.id])).join("");
-  const memories=(n.memories||[]).map((m,i)=>`<div>${field("memo-"+i,esc(when(m.time))+" · "+esc((m.participants||[]).map(passport).join(", ")),m.text,"area")}<small>Session ${esc(m.session)}</small></div>`).join("");
+  const memories=(n.memories||[]).map((m,i)=>`<div>${field("memo-"+i,esc(when(m.time))+" · "+esc(m.kind||"unverified")+" · "+esc(m.source||"legacy")+" · "+esc((m.participants||[]).map(passport).join(", ")),m.text,"area")}<small>Session ${esc(m.session)}</small></div>`).join("");
   popup(n.id?"Edit character":"New character",`
     ${!n.id?"<small>New characters begin as drafts. Approve a home under Homes to release the character for chat.</small>":""}
     ${nameField(n.name)}
