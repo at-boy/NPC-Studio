@@ -1,6 +1,7 @@
 """One writer. A durable redo journal commits a set of JSON documents together."""
 
 import json
+from contextvars import ContextVar
 import os
 import secrets
 from datetime import UTC, datetime
@@ -11,8 +12,11 @@ def uid():
     return secrets.token_hex(12)
 
 
+trial_time = ContextVar("trial_time", default=None)
+
+
 def now():
-    return datetime.now(UTC).isoformat()
+    return trial_time.get() or datetime.now(UTC).isoformat()
 
 
 def read(path, default=None):
@@ -74,6 +78,8 @@ class Store:
                 world=w, users={}, npcs={}, sessions={}, transactions={}, logs={}
             )
             data["items"] = read(folder / "items.json", {})
+            if (folder / "timeline.json").exists():
+                data["timeline"] = read(folder / "timeline.json")
             for kind in ("npcs", "users"):
                 for profile in folder.glob(kind + "/*/profile.json"):
                     p = read(profile)
@@ -130,6 +136,8 @@ def documents(data):
         "log-index": data["logs"],
         "items": data.get("items", {}),
     }
+    if "timeline" in data:
+        files["timeline"] = data["timeline"]
     for key in ("knowledge", "objects", "rules", "locations", "events"):
         files[key] = w[key]
     for kind in ("users", "npcs"):

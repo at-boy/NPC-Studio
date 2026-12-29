@@ -268,10 +268,12 @@ def exits(w, location):
     places = _places(w)
     active = _active(w)
     result = []
-    if location and location not in active:
+    if location and location not in active and not places[location].get("isolated"):
         result.append(places[location]["parent"])
     result.extend(
-        k for k, p in places.items() if p["parent"] == location and k not in active
+        k
+        for k, p in places.items()
+        if p["parent"] == location and k not in active and not p.get("isolated")
     )
     return result
 
