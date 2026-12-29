@@ -6,3 +6,8 @@
 .questbook button{margin-right:5px;margin-top:8px;min-height:42px}
 .questbook summary{cursor:pointer;padding:8px 0}
 .quest-next{font-weight:bold}.quest-warning{border-left:4px solid #ba792f;padding-left:9px}
+#questNotice:not([hidden]){display:flex;align-items:center;gap:12px;padding:10px 5%;background:#daede4;color:#184d40;flex-shrink:0;border-bottom:1px solid #9dbbae}
+#questNotice div{min-width:0;flex:1}
+#questNotice strong,#questNotice span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#questNotice strong{font-size:14px}
+#questNotice button{min-height:42px}

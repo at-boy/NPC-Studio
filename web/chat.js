@@ -544,6 +544,7 @@ function drawRoster(){
   $("begin").disabled=!chosen.size||!data.user;
 }
 function render(){
+  drawQuestNotice();
   $("journal").disabled=!data.user;
   $("journal").textContent="My quests"+(data.user?" · "+(data.quests||[]).filter(q=>["active","offered"].includes(q.status)).length:"");
   const s=active();
@@ -691,3 +692,28 @@ $("journal").onclick=()=>{
     QuestBook.editor(data.quest_options,false,b=>post("/quests",b,close))));
   showModal("My quests",offer,QuestBook.journal(data,(id,action)=>post("/quests/"+id+"/"+action,{},close)));
 };
+
+function incomingQuests(snapshot){
+  return snapshot.user?(snapshot.quests||[]).filter(q=>q.assignee===snapshot.user.id&&q.status==="offered").reverse():[];
+}
+function drawQuestNotice(){
+  const box=$("questNotice");
+  if(!box)return;
+  const offers=incomingQuests(data);
+  if(!changed("questNotice",offers))return;
+  box.hidden=!offers.length;
+  box.replaceChildren();
+  if(!offers.length)return;
+  const first=offers[0];
+  const issuer=first.issuer==="admin"?"Administrator":first.names?.[first.issuer]||"Another character";
+  const label=offers.length>1?offers.length+" quest offers":"Quest offer from "+issuer;
+  const copy=el("div");
+  copy.append(el("strong",label),el("span",first.title));
+  box.append(copy,button("Review",()=>{
+    if(!data.user)return;
+    const current=incomingQuests(data);
+    if(!current.length)return;
+    showModal("Quest offers",QuestBook.journal({...data,quests:current.reverse()},
+      (id,action)=>post("/quests/"+id+"/"+action,{},()=>$("modal").close())));
+  },"primary"));
+}
