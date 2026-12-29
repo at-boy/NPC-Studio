@@ -43,19 +43,34 @@ def aboard(w, p):
     return bool(_vehicle(w, p))
 
 
-def _bed(w, p):
-    # Falling asleep must never teleport someone across a moving vehicle boundary.
+def bed_location(w, p):
+    """Do not cross water to get home from an island or a ship."""
     places = roads._places(w)
+    current = p.get("location", "")
     vehicle = _vehicle(w, p)
     target = p.get("berth" if vehicle else "home")
     if target not in places or _vehicle(w, dict(location=target)) != vehicle:
-        return
+        return current
+
+    def island(key):
+        return next(
+            (k for k in roads._chain(places, key) if places[k].get("isolated")), ""
+        )
+
+    if island(current) != island(target):
+        return current
     if any(
         places[k].get("home_owner") not in (None, "", p["id"])
         for k in roads._chain(places, target)
     ):
-        return
-    roads.move(w, p, target, admin=True)
+        return current
+    return target
+
+
+def _bed(w, p):
+    target = bed_location(w, p)
+    if target != p.get("location", ""):
+        roads.move(w, p, target, admin=True)
 
 
 def _start(w, p, mode, stamp, comfort, forced=False):

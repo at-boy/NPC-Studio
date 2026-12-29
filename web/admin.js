@@ -163,22 +163,25 @@ function clockPanel(){
       <div class="row"><strong>Day ${day} of ${Math.ceil(run.duration/24)}</strong>
         <span>${esc(hours)} of ${esc(run.duration)} world hours</span></div>
       <progress aria-label="Experiment progress" value="${esc(hours)}" max="${esc(run.duration)}"></progress>
-      <small>Controlled run · ${esc(run.step)} hours per step</small>`;
+      <small>Read-only experiment · Decisions every ${esc(run.step)} world hours</small>`;
   }
   return `<div class="row">${time}${button("Take one turn","think","","primary")}</div>
     <p>${esc(w.speed??1)}× real time · ${w.autonomous!==false?"Autonomous decisions every "+esc(w.interval??180)+" real seconds.":"Autonomous decisions paused."}
     <small>Change the pace in World.</small></p>`;
 }
 
+function eventPlace(id){
+  return id?(data.world.locations.find(x=>x.id===id)?.name||"Former location"):(data.world.experiment?"Town Square":data.world.name);
+}
 function eventCard(e){
-  const destination=e.destination!=null&&e.destination!==e.location?" → "+where(e.destination):"";
+  const destination=e.destination!=null&&e.destination!==e.location?" → "+eventPlace(e.destination):"";
   return `<details class="event" data-event="${esc(e.id)}">
     <summary>
       <time datetime="${esc(e.at)}">${esc(stamp(e.at).slice(11))}</time>
       <span class="event-description">
         <span class="inline"><strong>${esc(e.npc?passport(e.npc):"World")}</strong><span class="tag">${esc(e.kind)}</span></span>
         <span>${esc(e.summary)}</span>
-        <small>${esc(where(e.location)+destination)}</small>
+        <small>${esc(eventPlace(e.location)+destination)}</small>
       </span>
     </summary>
     <div class="event-detail">
@@ -191,7 +194,7 @@ function eventCard(e){
 
 function timelinePanel(){
   const people=data.npcs.map(n=>`<label><input type="checkbox" name="actor" value="${esc(n.id)}">${esc(n.name)}</label>`).join("");
-  const places=ordered(data.world.locations).map(l=>option(l.id,where(l.id))).join("");
+  const places=ordered(data.world.locations).map(l=>option(l.id,eventPlace(l.id))).join("");
   return `<section class="stack" id="timeline">
     <div class="row"><h2>Activity timeline</h2><small id="timeline-count" role="status"></small></div>
     <details id="timeline-filters">
@@ -200,7 +203,7 @@ function timelinePanel(){
       <div class="row"><strong>Characters</strong><button type="button" id="timeline-reset">Clear filters</button></div>
       <div class="actors">${people||"<small>No characters yet.</small>"}</div>
       <div class="timeline-fields">
-        <label>Location<select id="timeline-place"><option value="*">All locations</option>${option("",data.world.name)}${places}</select></label>
+        <label>Location<select id="timeline-place"><option value="*">All locations</option>${option("",eventPlace(""))}${places}</select></label>
         <label>Activity type<select id="timeline-type"><option value="">All activities</option></select></label>
         <label>From date<input type="date" id="timeline-start"></label>
         <label>To date<input type="date" id="timeline-end"></label>

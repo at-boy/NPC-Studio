@@ -211,7 +211,13 @@ def options(d, p, s, ids, world):
     else:
         add("Rest here for a while", "rest")
         add(
-            "Sleep aboard" if p["physical"]["aboard"] else "Return home and sleep",
+            "Sleep aboard"
+            if p["physical"]["aboard"]
+            else (
+                "Sleep here"
+                if p.get("home") and sleep.bed_location(w, p) != p["home"]
+                else "Return home and sleep"
+            ),
             "sleep",
         )
     if not p.get("item_proposal"):
@@ -266,15 +272,7 @@ def apply(d, p, s, op, target, choice):
     if op in ("sleep", "rest", "rise"):
         comfort = 0
         if op == "sleep":
-            loc = (
-                (p.get("berth") or p["location"])
-                if sleep.aboard(w, p)
-                else p.get("home")
-            )
-            if sleep.aboard(w, p) and sleep._vehicle(
-                w, dict(location=loc)
-            ) != sleep._vehicle(w, p):
-                loc = p["location"]
+            loc = sleep.bed_location(w, p)
             if loc:
                 definitions = {o["id"]: o for o in w["objects"]}
                 comfort = max(

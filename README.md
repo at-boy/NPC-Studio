@@ -131,3 +131,31 @@ All paths below are relative to the world API. Use GET /state?username=Robin to 
 Use the existing world prefix and administrator cookie. POST /admin/npcs creates a draft or updates a character. POST /admin/propose accepts id, parent and optionally part (items or description). POST /admin/approve accepts id and the reviewed proposal. POST /admin/reject takes id. POST /admin/items takes type, holder (place:ID, person:ID or item:ID), optional owner, title, visibility and text. POST /admin/approve-item and /admin/reject-item take the resident id and proposal_id. Approval can override definition fields. POST /admin/condition accepts id and mode (rest, rise or sleep). POST /admin/reflect requests a review while asleep. For edits to notes from different audiences pass note_sources keyed by person with the original zero-based indices or null for new notes.
 
 GET /state?username=Kai returns items and actions. POST /interact with username and the selected action's fields, adding text for write or append. The server rechecks access at execution. POST /visit takes username and a boolean accept. POST /wake takes username and the crew member's id. This remains a trusted LAN application. A username alone establishes player identity.
+
+## Phase 11 · Activity and controlled observation
+
+Open **Administration → Activity** or visit /admin#activity. Filter events by resident, location (origin or destination), local date range and activity type. Expand a row to compare the requested action, actual outcome and any speech or gesture. **View model exchange** opens the recorded request and response. New activity waits behind a button while you inspect older entries. The timeline starts when this version starts recording. Older transcripts remain separate. Model-generated descriptions do not establish that an object changed hands or that a document was read.
+
+### Greyhaven study
+
+The observation copy uses a separate data directory, port, container and sign-in cookie. Its initial administrator password matches the source at export. Only operator sign-in and sign-out are writable through the web interface. The LAN viewer at /watch is intentionally public on the trusted network. It shows resident names, roles, state, location, fatigue, general activity and elapsed world time. Private transcripts, model output and document contents stay in the administrator interface. Use a private LAN and protect the data folder. The administrator sees controls shared with the regular application, but the observation server rejects edits.
+
+Use an empty destination outside the live storage tree. The exporter expects the three founding residents with approved homes and no other locations. It takes two matching reads of the scenario inputs, and fails if a pending transaction or change is observed. It does not open a writer on the original. It starts fresh sessions and logs, preserves resident memories and user name references, and resets fatigue, sleep history and appointments for the trial. Original records remain in the source. Three new fictional residents and their furnished homes are fixtures for the copy alone.
+
+```bash
+umask 077
+python3 prepare_trial.py "$PWD/data" "$PWD/../NPC-Studio-Lab/new-week"
+podman build -t localhost/npc-studio:study -f Containerfile .
+podman run -d --name npc-new-week --network host --userns keep-id \
+  --user "$(id -u):$(id -g)" --cap-drop all --security-opt no-new-privileges \
+  -v "$PWD/../NPC-Studio-Lab/new-week:/data:Z" \
+  -e STUDIO_TRIAL=1 -e STUDIO_HOST=127.0.0.1 -e STUDIO_PORT=8782 \
+  -e LLAMA_URL=http://127.0.0.1:18080 localhost/npc-studio:study
+python3 study_report.py "$PWD/../NPC-Studio-Lab/new-week"
+```
+
+Choose an unused port and the computer's actual LAN address. Keep the report private. It includes a list of gestures for manual review. Text matching flags candidates and can miss paraphrases or match harmless references. The counts for object interactions use the committed structured actions. A choice listed in a prompt counts as an opportunity, even when the NPC chooses a different action. Each decision can have multiple effects. Updating a goal or relationship means the model supplied an accepted value. It may be the same as the previous value.
+
+The study starts at 06:00 local time on the next world date. Town Square is the world root. The Swift connects the Harbour and Gull Island. Scheduled passages are independent of passenger decisions. Every four world hours, up to three available residents get a free turn, prioritized by longest wait with one initiator per location. This leaves other residents available for a private reply. All voluntary actions and replies use llama.cpp with live-qwen35. The world clock waits for inference, advances in one-hour increments, and checks exhaustion, travel, recovery and reflection. The app persists the timeline with the world state and stops advancing after 168 elapsed hours. Restarting a completed trial keeps the result available. Interrupting a running trial can skip unfinished turns in the current batch. Failed requests stay in the logs without invented replacement choices.
+
+The experiment is a sampled observation. An NPC may have only a few opportunities per day and the model is stochastic. Use the results to identify questions for further testing.

@@ -50,6 +50,12 @@ def test_seven_days(tmp_path, monkeypatch):
         )
         assert len(r.json()["residents"]) == 6
         assert datetime.fromisoformat(r.json()["now"]) == start + timedelta(days=7)
+    from study_report import summarize
+
+    report = summarize(tmp_path)
+    assert report["finished"] and report["unlinked"] == 0 and not report["failed_logs"]
+    assert report["totals"]["stay"] == report["totals"]["decisions"] > 0
+    assert report["scheduled"] == report["arrivals"] == 8
     saved = db.load()["default"]
     assert saved["world"]["experiment"]["hours"] == 168
     assert len(saved["world"]["journeys"]) == 8
@@ -83,3 +89,27 @@ def test_timeline_evidence_and_unavailable_action(client, monkeypatch):
     )
     assert "timeline" not in client.get(W + "/state").json()
     assert client.get("/watch/state").status_code == 404
+
+
+def test_island_sleep_never_crosses_water():
+    import sleep
+
+    d = greyhaven.prepare(scenario())
+    p = next(iter(d["npcs"].values()))
+    p["location"] = "island"
+    sleep.begin(d["world"], p, "sleep")
+    assert p["location"] == "island"
+
+
+def test_reject_live_directory_before_writing(tmp_path, monkeypatch):
+    import pytest
+
+    db = store.Store(tmp_path)
+    db.commit(store.documents(store.founding()))
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    monkeypatch.setattr(server, "LAB", True)
+    monkeypatch.setenv("STUDIO_DATA", str(tmp_path))
+    with pytest.raises(RuntimeError, match="regular world"):
+        with TestClient(server.app):
+            pass
+    assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}

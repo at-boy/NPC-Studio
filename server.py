@@ -455,6 +455,16 @@ async def cleanup():
 async def lifespan(app):
     global db, worlds, providers
     root = Path(os.getenv("STUDIO_DATA", "data"))
+    # Check before startup recovery or migrations can write to a mistaken mount.
+    if LAB:
+        manifests = list(root.glob("worlds/*/world.json"))
+        if manifests != [root / "worlds/default/world.json"]:
+            raise RuntimeError("Use a prepared observation copy")
+        source = read(manifests[0])
+        if not source.get("experiment") or source.get("speed") != 0:
+            raise RuntimeError("Refusing to run an experiment on regular world data")
+    elif any(read(path).get("experiment") for path in root.glob("worlds/*/world.json")):
+        raise RuntimeError("An observation copy requires STUDIO_TRIAL=1")
     root.mkdir(exist_ok=True, parents=True)
     lock = (root / ".writer.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -817,7 +827,17 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         if section == "condition":
             require(p["status"] == "released", "Release this resident first")
             require(b.get("mode") in ("rest", "sleep", "rise"), "Invalid rest action")
+            previous = p["location"]
             life.apply(d, p, {}, b["mode"], "", {})
+            activity.record(
+                d,
+                "Sleep" if b["mode"] == "sleep" else "Rest",
+                "Admin · " + b["mode"],
+                p["condition"]["state"],
+                p=p,
+                location=previous,
+                destination=p["location"],
+            )
             result = p["condition"]
         elif section == "reject":
             p["proposal"] = None
@@ -849,6 +869,14 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         relocate(d, actor, b.get("location"), True)
     elif section == "depart":
         result = roads.depart(w, b.get("route"), None, "admin")
+        activity.record(
+            d,
+            "Travel",
+            activity.place(w, result["vehicle"]) + " departed",
+            "Admin departure",
+            location=result["origin"],
+            destination=result["destination"],
+        )
     elif section == "think":
         return think(d)
     elif section == "npcs":
@@ -981,7 +1009,17 @@ async def visit(wid: str, b: dict):
             "Wait for this round to finish",
             409,
         )
+        before = u["location"]
         estate.accept(d, u)
+        activity.record(
+            d,
+            "Visit",
+            "Invitation accepted",
+            u["name"] + " entered the home",
+            p=d["npcs"][host],
+            location=before,
+            destination=u["location"],
+        )
         release(d, host)
         release(d, u["id"])
     else:
@@ -1002,6 +1040,7 @@ async def wake(wid: str, b: dict):
         409,
     )
     sleep.wake(d["world"], p)
+    activity.record(d, "Sleep", "Crew member awakened", "Awakened by " + u["name"], p=p)
     p["revision"] = uid()
     save(d)
     return dict(awake=True)
@@ -1029,6 +1068,14 @@ async def move(wid: str, b: dict):
 async def depart(wid: str, b: dict):
     d = get(wid)
     result = roads.depart(d["world"], b.get("route"), player(d, b), "player")
+    activity.record(
+        d,
+        "Travel",
+        activity.place(d["world"], result["vehicle"]) + " departed",
+        "Player departure",
+        location=result["origin"],
+        destination=result["destination"],
+    )
     save(d)
     return result
 
@@ -1101,7 +1148,7 @@ def inputs(d, s, key, instant=None):
             stamps = [
                 old["messages"][old["departures"][who] - 1]["time"]
                 for who in (key, i)
-                if who in old["departures"]
+                if 0 < old["departures"].get(who, 0) <= len(old["messages"])
             ]
             met = max(met, min(stamps, default=old["updated"]))
         people.append(
@@ -1272,7 +1319,15 @@ async def generate(wid, sid):
                     ):
                         s["error"] = "Private conversation partner no longer available"
                         activity.result(
-                            d, p, s, choice, start, logs[key]["id"], s["error"]
+                            d,
+                            p,
+                            s,
+                            dict(
+                                selected=choice["selected"], travel=choice.get("travel")
+                            ),
+                            start,
+                            logs[key]["id"],
+                            s["error"],
                         )
                         continue
                     s["active"].append(target)
