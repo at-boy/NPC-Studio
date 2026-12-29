@@ -78,3 +78,10 @@ body:has(dialog[open]){overflow:hidden}
  .card img{max-width:100%}
  .grid{gap:12px}
 }
+.lore{border-top:1px solid var(--line);padding-top:14px}
+.lore>div:first-child{min-width:0;flex:1 1 270px}
+.lore .hint{white-space:pre-wrap}
+[data-form=world] .actions{padding:14px 0;bottom:0;z-index:1}
+[data-form=world] .actions small{margin-right:auto}
+[data-form=world] :is(input,textarea){scroll-margin-bottom:110px}
+dialog input:is([type=time],[type=date]){min-width:0}
