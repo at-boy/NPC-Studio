@@ -190,7 +190,7 @@ Byte counts distinguish the serialized request body, the UTF-8 response text sto
 
 ## Joining a live experiment
 
-Trials default to read-only. Add STUDIO_TRIAL_PLAY=1 alongside STUDIO_TRIAL=1 to enable /play on that copy. The observer remains at /watch. Use only on a trusted LAN. Anyone can use a username and see its conversations. Admin credentials still protect model logs and administrator operations remain read-only during trials.
+Trials default to read-only. Add STUDIO_TRIAL_PLAY=1 alongside STUDIO_TRIAL=1 to enable /play on that copy. The observer remains at /watch. Use only on a trusted LAN. Anyone can use a username and see its conversations. Admin credentials still protect model logs and other administrator operations remain read-only apart from additive grants and quest offers in opt-in play trials.
 
 The timeline marks the first username registration or return and the first player message separately. While players are present, there is a ten-second window between batches for starting conversations. The world clock waits for active player responses. Disconnected private groups release their characters after two real minutes offline, checked at batch boundaries. New player writes stop at the end of the observation.
 
@@ -198,4 +198,24 @@ The timeline marks the first username registration or return and the first playe
 
 In Users, choose Give item on a player card. Select a portable non-unique type or enter a new name and optional description. New types are portable and tradable. The quantity is added to the existing inventory. Each grant creates a dated admin Activity entry with the recipient, quantity and resulting balance. Repeating the same request ID returns the existing receipt. A new form creates a new grant.
 
-During an opt-in player trial this is the only permitted admin world change. It is unavailable on observation-only copies and after the clock stops.
+During an opt-in player trial this and quest offers are the only permitted admin world changes. It is unavailable on observation-only copies and after the clock stops.
+
+## Phase 13 · Quest journals
+
+Use **Admin → Quests** to offer work to an NPC or player, inspect steps and history, or spot missing references and supply shortages. Use **My quests** in the player menu to offer work to someone present, accept, decline or abandon. Names remain username-based identities. Quest steps may specify a catalogue type or an individual copy. A unique type requires a placement at creation and cannot be consumed, stacked or converted back.
+
+Each step waits for the preceding one. Visiting means reaching the exact location. Meeting needs both parties present. Messages require exact spoken text in the recipient’s audience. Delivery requires a committed gift, net transfer on accepted trade, or placement at the specified destination. A promise, a pending offer and a rejected trade give no credit. Loss of required inventory reopens the acquisition step. The journal and actor changes are committed together. An NPC receives verified progress and decides how to respond. Offline users, inaccessible items and character choices can leave quests unfinished. A warning identifies missing references or insufficient world supply, without promising an accessible path.
+
+The world API exposes quests and quest_options in player and admin state. POST JSON to /api/v1/worlds/default/admin/quests with the admin cookie. Player offers use /api/v1/worlds/default/quests plus username. POST username to /api/v1/worlds/default/quests/{id}/accept, /decline or /abandon. Replace the example IDs with choices from the same world.
+
+```json
+{"title":"Bring ink to Mira","assignee":"rowan-id","steps":[
+  {"kind":"obtain","item":"ink-type","quantity":1},
+  {"kind":"meet","target":"mira-id"},
+  {"kind":"deliver","item":"ink-type","target":"mira-id","quantity":1}
+]}
+```
+
+Other steps include visit with a location ID and message with a character ID and message. A location delivery target starts with place: followed by the location ID. Empty location IDs represent the town square. NPCs may propose steps in private conversation. Only authorized participants see their journal, while administrators can inspect all quests.
+
+For the isolated three-day study, run `python3 prepare_trial.py data /path/to/unused-folder --quests`. This replaces the ordinary seven-day fixture with 72 hours and three optional offers in the export only. Rowan starts with ink, the brass seal is in the library and Perrin has an exact message for Nessa. Nothing forces acceptance, movement or delivery. Launch with the existing trial instructions using the new data directory.

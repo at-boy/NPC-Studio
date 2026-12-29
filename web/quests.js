@@ -20,9 +20,11 @@ const QuestBook=(()=>{
     }
   }
   function journal(data,respond){
-    const root=node("div","","questbook"),o=data.quest_options;
+    const root=node("div","","questbook");
     if(!data.quests.length)root.append(node("p","No quests yet. Offer the first one."));
     for(const q of [...data.quests].reverse()){
+      const refs=Object.entries(q.names||{}).map(([id,name])=>({id,name}));
+      const o={...data.quest_options,people:[...data.quest_options.people,...refs],items:[...data.quest_options.items,...refs]};
       const card=node("article","","card");
       card.append(node("small",name(o.people,q.issuer)+" → "+name(o.people,q.assignee)),
         node("h3",q.title),node("strong",q.status+" · "+q.index+" / "+q.steps.length));

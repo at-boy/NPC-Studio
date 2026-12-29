@@ -1,6 +1,8 @@
 *
 !Containerfile
 !requirements.txt
+!quests.py
+!quest_links.py
 !server.py
 !store.py
 !domain.py

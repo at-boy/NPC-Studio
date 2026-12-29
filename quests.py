@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 import community
+import estate
 import goods
 from domain import available_npc, person, require, text
 from store import now, uid
@@ -47,6 +48,8 @@ def _step(d, raw, assignee, issuer):
         else:
             require(target != assignee, "Choose someone other than the assignee")
             known = person(d, target)
+        if issuer != "admin" and (kind == "visit" or target.startswith("place:")):
+            known = known and estate.allowed(d, person(d, issuer), target.removeprefix("place:"))
         require(issuer == "admin" or known, "Unavailable quest target")
     if kind == "message":
         step["message"] = text(raw.get("message"), 500, True)
@@ -57,7 +60,7 @@ def _step(d, raw, assignee, issuer):
                     "Unavailable quest item")
         count = step["quantity"] = raw.get("quantity", 1)
         require(type(count) == int and 1 <= count <= 10**9, "Invalid quest quantity")
-        require(count == 1 or key not in d["items"], "An individual item has quantity one")
+        require(count == 1 or (key not in d["items"] and not (_type(d,key) or {}).get("unique")), "An individual item has quantity one")
     return step
 
 
@@ -184,17 +187,27 @@ def _advance(d, q, events):
         evidence = None
         if kind in ("message", "deliver"):
             target = step["target"]
+            if kind == "deliver" and target.startswith("place:"):
+                remaining = [k for k in step.get("placed", [])
+                             if d["items"].get(k, {}).get("holder") == target]
+                if len(remaining) < step.get("delivered",0):
+                    _record(q, "An earlier delivery is no longer at the destination.")
+                step.update(placed=remaining, delivered=len(remaining))
             for event in events:
                 if (event.get("actor") != p["id"] or event.get("target") != target
                         or event.get("id") in seen):
                     continue
                 if kind == "message":
                     if (event.get("kind") == "message" and event.get("message") == step["message"]
-                            and _together(d, p["id"], target)):
+                            and (event.get("heard") is True or _together(d, p["id"], target))):
                         break
                 else:
                     count = _credit(d, p, step, event)
                     if count:
+                        if target.startswith("place:"):
+                            if event["item"] in step["placed"]:
+                                continue
+                            step["placed"].append(event["item"])
                         break
             else:
                 break
@@ -237,8 +250,14 @@ def advance(d, event=None):
 
 def visible(d, actor):
     """No supply or geography leaks via administrative warnings."""
-    return [deepcopy(q) for q in d.get("quests", {}).values()
-            if actor in (q["issuer"], q["assignee"])]
+    result = []
+    for q in d.get("quests", {}).values():
+        if actor in (q["issuer"], q["assignee"]):
+            entry = deepcopy(q)
+            for s in entry["steps"]:
+                s.pop("placed", None)
+            result.append(entry)
+    return result
 
 
 def _warnings(d, q):

@@ -248,6 +248,10 @@ def options(d, p):
     for x in rows:
         key = x["id"]
         title = _title(x)
+        if any(s.get("item") == key for q in d.get("quests",{}).values()
+               if p["id"] in (q["issuer"],q["assignee"]) and q["status"] in ("offered","active")
+               for s in q["steps"]):
+            title += " · " + key[:6]
         raw = items[key]
         held = x["holder"] == carrying
         mine = key in controlled

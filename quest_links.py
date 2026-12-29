@@ -1,0 +1,198 @@
+"""Translate committed exchanges and actor-visible choices to quest engine inputs."""
+import json
+
+import community
+import estate
+import goods
+import quests
+from domain import person, require, text
+
+
+def options(d, actor=None):
+    w = d["world"]
+    kinds = {o["id"]: o["name"] for o in w["objects"]}
+    people = [*d["npcs"].values(), *d["users"].values()]
+    places = w["locations"]
+    if actor:
+        people = [actor, *goods._recipients(d, actor)]
+        places = [loc for loc in places if estate.allowed(d, actor, loc["id"])]
+        instances = goods.visible(d, actor)
+    else:
+        instances = d["items"].values()
+    return dict(
+        people=[dict(id=p["id"], name=p["name"]) for p in people],
+        places=[dict(id="", name="Town Square" if w.get("experiment") else w["name"])]
+        + [dict(id=l["id"], name=l["name"]) for l in places],
+        items=[dict(id=k, name=v) for k,v in kinds.items()] + [
+            dict(id=i["id"], name=(i["title"] or kinds[i["type"]])+" · "+i["id"][:6])
+            for i in instances],
+    )
+
+
+def journals(d, actor):
+    # Preserve names of referenced people without revealing their whereabouts.
+    rows = quests.visible(d, actor)
+    for q in rows:
+        names = {}
+        for k in [q["issuer"],q["assignee"],*(s.get("target","") for s in q["steps"])]:
+            p = person(d,k)
+            if p:
+                names[k] = p["name"]
+        for s in q["steps"]:
+            obj = d["items"].get(s.get("item"))
+            if obj:
+                names[obj["id"]] = describe(d,s)["item"]
+        q["names"] = names
+    return rows
+
+
+def add_object(d, kind, body):
+    """Stage both halves so invalid placement cannot leave an empty unique type."""
+    if kind["unique"]:
+        placement = body.get("placement")
+        require(isinstance(placement, dict), "Place the unique item when creating it")
+        require(not kind["consumable"], "A unique item cannot be consumed")
+        staged = dict(d, world=dict(d["world"], objects=d["world"]["objects"]+[kind]),
+                      items=dict(d["items"]))
+        goods.create(staged, dict(placement, type=kind["id"]))
+        d["items"] = staged["items"]
+    d["world"]["objects"].append(kind)
+
+
+def commit_transfer(d, key):
+    if not d.get("quests"):
+        return
+    tx = d["transactions"][key]
+    events = []
+    op = tx["operation"]
+
+    def emit(actor, target, item, quantity):
+        if quantity > 0:
+            events.append(dict(kind="transfer", actor=actor, target=target,
+                                   item=item, quantity=quantity, id=f"{key}/{actor}/{item}"))
+
+    if op in ("give", "give_stack"):
+        emit(tx["actor"], tx["target"], tx["item"], 1)
+    elif op in ("place", "deposit"):
+        item = tx["result"]
+        emit(tx["actor"], d["items"][item]["holder"], item, 1)
+    elif op == "accept":
+        o = tx["offer"]
+        for a,b,g,w in (("sender","target","give","want"),("target","sender","want","give")):
+            for item, amount in o[g].items():
+                emit(o[a],o[b],item,amount-o[w].get(item,0))
+    if events:
+        quests.advance(d, events)
+
+
+def audience(d, session):
+    if session.get("public"):
+        loc = session["location"]
+        return set(community.present(d,loc)) | {
+            p["id"] for p in d["npcs"].values()
+            if p["location"] == loc and quests.available_npc(p)}
+    return set(session["active"] + session["players"])
+
+
+def heard(d, session, start, listeners=None):
+    if not d.get("quests"):
+        return
+    for m in session["messages"][start:]:
+        if not m.get("speech") or not person(d, m["sender"]):
+            continue
+        present = listeners if listeners is not None else audience(d,session)
+        if session.get("public"):
+            present = present.intersection(m.get("heard", []))
+        else:
+            present = present.intersection(session["active"] + session["players"])
+        for target in present - {m["sender"]}:
+            quests.advance(d, dict(kind="message", actor=m["sender"], target=target, heard=True,
+                                   message=m["speech"], id=m["id"]+"/"+target))
+
+
+def describe(d, step):
+    result = dict(step)
+    item, target = step.get("item"), step.get("target", "")
+    if item:
+        obj = d["items"].get(item, {})
+        names = {o["id"]:o["name"] for o in d["world"]["objects"]}
+        result["item"] = names.get(obj.get("type",item), "unresolved object")
+        if obj:
+            result["item"] = (obj.get("title") or result["item"]) + " · " + item[:6]
+    if step["kind"] == "visit" or target.startswith("place:"):
+        result["target"] = community.label(d["world"], target.removeprefix("place:"))
+    elif target:
+        result["target"] = (person(d, target) or {}).get("name","unresolved recipient")
+    return result
+
+
+def offer(d, p, target, choice):
+    try:
+        steps = json.loads(choice.get("writing",""))
+    except (ValueError, RecursionError):
+        require(False,"Quest needs a list of concrete steps")
+    require(isinstance(steps,list) and all(isinstance(s,dict) for s in steps))
+    opts = options(d,p)
+    for s in steps:
+        for field, group in (("target","places" if s.get("kind")=="visit" else "people"),
+                              ("item","items")):
+            if field not in s:
+                continue
+            name = text(s[field], 200).casefold()
+            matches = [o["id"] for o in opts[group] if name in (o["id"],o["name"].casefold())]
+            require(len(matches)==1, "Unknown or ambiguous quest reference")
+            s[field] = matches[0]
+    title = (choice.get("speech") or choice.get("goal") or "Request from "+p["name"])[:90]
+    return quests.create(d,p["id"],dict(title=title,assignee=target,steps=steps))
+
+
+def add_choices(d, p, world, ids, session):
+    actor = p["id"]
+    menu = world["options"]
+    physical = p["physical"]
+    journal = []
+
+    def add(label, op, value):
+        while label in menu:
+            label += " ·"
+        menu[label] = (op, value)
+
+    records = quests.visible(d,actor)
+    pending = [q for q in records if q["status"] in ("offered","active")]
+    recent = [q for q in records if q["status"] not in ("offered","active")][-2:]
+    offset = p.get("quest_cursor",0) % max(1,len(pending))
+    budget = 3100
+    for q in pending[offset:] + pending[:offset] + recent:
+        if p.get("private"):
+            together = {q["issuer"],q["assignee"]} - {"admin"}
+            alone = session.get("ambient") and audience(d,session)=={actor}
+            if not alone and (session.get("public") or set(ids) != together):
+                continue
+        own = q["assignee"] == actor
+        entry = dict(title=q["title"], status=q["status"], role="assignee" if own else "issuer",
+                     progress=[q["index"],len(q["steps"])])
+        if q["status"] in ("offered","active"):
+            entry["next"] = describe(d,q["steps"][q["index"]])
+            if q["status"]=="offered":
+                entry["following"] = [s["kind"] for s in q["steps"][1:]]
+                preview = [describe(d,s) for s in q["steps"][1:4]]
+                if len(json.dumps(preview,ensure_ascii=False)) < 800:
+                    entry["preview"] = preview
+            size = len(json.dumps(entry,ensure_ascii=False))
+            if size > budget:
+                continue
+            budget -= size
+            if own:
+                for action in (("accept","decline") if q["status"]=="offered" else ("abandon",)):
+                    add(action.capitalize()+" quest · "+q["title"],"quest",(q["id"],action))
+        journal.append(entry)
+    if journal:
+        physical["quest_journal"] = journal
+    if not session.get("public"):
+        targets = [i for i in ids if i != actor and not any(
+            q["issuer"]==actor and q["assignee"]==i for q in pending)]
+        if targets:
+            for i in targets:
+                add("Offer quest to "+person(d,i)["name"],"quest_offer",i)
+            physical["quest_choices"] = {
+                k:[x["name"] for x in v if len(x["name"])<=60][:18] for k,v in options(d,p).items()}

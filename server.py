@@ -1,4 +1,5 @@
 import asyncio, sys, activity, trial
+import quests, quest_links
 import re
 from store import trial_time
 from fastapi import Depends
@@ -61,6 +62,8 @@ background = set()
 
 def save(d, extra=None):
     key = d["world"]["id"]
+    if d.get("quests"):
+        quests.advance(d)
     files = documents(d)
     old = cache.get(key, {})
     db.commit(
@@ -550,8 +553,9 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"admin/grant","users","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","admin/quests","admin/grant","users","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
+                    or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon)",suffix)
                 )
             )
         if not allowed:
@@ -697,6 +701,8 @@ async def state(wid: str, username: str = ""):
         ],
         objects=w["objects"],
         user=u,
+        quests=quest_links.journals(d,u["id"]) if u else [],
+        quest_options=quest_links.options(d,u) if u else {},
         npcs=[
             dict(
                 **{
@@ -779,6 +785,8 @@ async def manage(wid: str, req: Request):
         timeline=d.get("timeline", []),
         grant_enabled=not LAB or (PLAY and d["world"]["experiment"]["status"]=="running" and d["world"]["experiment"]["hours"] < d["world"]["experiment"]["duration"]),
         trial_mode=LAB,
+        quests=quests.admin(d),
+        quest_options=quest_links.options(d),
         local_time=scenery.current(d["world"], roads.world_now(d["world"]))[
             "local_time"
         ],
@@ -966,6 +974,11 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     d = get(wid)
     w = d["world"]
     result = {}
+    if section == "quests":
+        async with asynccontextmanager(player_clock)():
+            result = quests.create(d, "admin", b)
+            save(d)
+            return result
     if section == "grant":
         e=w.get("experiment",{})
         require(not LAB or (PLAY and e["status"]=="running" and e["hours"]<e["duration"]),
@@ -1016,7 +1029,7 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         )
         if section == "approve-item":
             result = goods.definition({**pending, **b})
-            w["objects"].append(result)
+            quest_links.add_object(d, result, b)
         p["item_proposal"] = None
         p["revision"] = uid()
     elif section == "items":
@@ -1051,8 +1064,8 @@ async def edit(wid: str, section: str, b: dict, req: Request):
                 for q in (*d["users"].values(), *d["npcs"].values())
             )
             require(
-                not result["unique"] or (not stacks and len(owned) <= 1),
-                "Multiple copies already exist",
+                not result["unique"] or (not stacks and len(owned) == 1 and not result["consumable"]),
+                "Unique types require one placed, non-consumable item",
                 409,
             )
             require(
@@ -1080,10 +1093,11 @@ async def edit(wid: str, section: str, b: dict, req: Request):
                 "Empty and close containers first",
                 409,
             )
+            require(not obj.get("unique") or result["unique"], "Unique identity is permanent",409)
             result["id"] = key
             obj.update(result)
         else:
-            w["objects"].append(result)
+            quest_links.add_object(d, result, b)
     elif section == "inventory":
         require(isinstance(b.get("id"), str))
         p = person(d, b["id"])
@@ -1157,6 +1171,24 @@ def player(d, b):
     return u
 
 
+@app.post(W + "/quests", dependencies=[Depends(player_clock)])
+async def propose_quest(wid: str, b: dict):
+    d = get(wid)
+    u = player(d, b)
+    result = quests.create(d, u["id"], b)
+    save(d)
+    return result
+
+
+@app.post(W + "/quests/{qid}/{action}", dependencies=[Depends(player_clock)])
+async def quest_response(wid: str, qid: str, action: str, b: dict):
+    d = get(wid)
+    u = player(d,b)
+    result = quests.respond(d, u["id"], qid, action)
+    save(d)
+    return result
+
+
 @app.post(W + "/visit", dependencies=[Depends(player_clock)])
 async def visit(wid: str, b: dict):
     d = get(wid)
@@ -1212,6 +1244,7 @@ async def wake(wid: str, b: dict):
 async def interact_object(wid: str, b: dict):
     d = get(wid)
     result = life.journal(d, player(d, b), b)
+    quest_links.commit_transfer(d,next(reversed(d["transactions"])))
     save(d)
     return result
 
@@ -1337,6 +1370,7 @@ def inputs(d, s, key, instant=None):
         world["options"] = {k: v for k, v in world["options"].items()
                             if v[0] != "private" or v[1] in ids}
     life.options(d, p, s, ids, world)
+    quest_links.add_choices(d, p, world, ids, s)
     # Recent physical feedback is short-lived context, independent of durable memories.
     if not p.get("private") or not s.get("public"):
         p["physical"]["recent_results"] = [
@@ -1434,6 +1468,12 @@ async def generate(wid, sid):
                     raise
                 except Exception as error:
                     log.update(status="failed", error=str(error))
+                    if not narrator and isinstance(error,engine.InvalidTrade):
+                        actor = d["npcs"][i]
+                        actor["feedback"] = (actor.get("feedback", []) + [
+                            dict(group=[*s["players"],*s["active"]],
+                                 text="No exchange. "+str(error)+". Select an available gift or supply complete terms.")
+                        ])[-3:]
                     return None
 
             try:
@@ -1473,6 +1513,7 @@ async def generate(wid, sid):
                 return
             roads.tick(d["world"])
             before = len(s["messages"])
+            listeners = quest_links.audience(d,s)
             for key, choice in zip(ids, choices):
                 if narrator:
                     message(
@@ -1485,14 +1526,22 @@ async def generate(wid, sid):
                 op, target = choice["selected"]
                 problem = ""
                 p = d["npcs"][key]
+                if d.get("quests"):
+                    p["quest_cursor"] = p.get("quest_cursor",0) + 1
                 p["object_cursor"] = p.get("object_cursor", 0) + sum(
-                    op == "item" for op, _ in inputs_menu[key].values()
+                    op == "item" and not body.get("extra_gift") for op, body in inputs_menu[key].values()
                 )
                 start = p["location"]
                 p.pop("observation", None)
                 sleep.contact(d["world"], p, [*s["players"], *s["active"]])
                 try:
+                    if op == "quest":
+                        quests.respond(d,key,*target)
+                    elif op == "quest_offer":
+                        quest_links.offer(d,p,target,choice)
                     life.apply(d, p, s, op, target, choice)
+                    if op == "item":
+                        quest_links.commit_transfer(d,next(reversed(d["transactions"])))
                 except HTTPException as error:
                     problem = str(error.detail)
                     choice["trade"] = None
@@ -1552,9 +1601,13 @@ async def generate(wid, sid):
                 choice.pop("memory", None)
                 market = apply(d, s, key, choice)
                 if market:
+                    if not market.startswith("No exchange."):
+                        quest_links.commit_transfer(d,next(reversed(d["transactions"])))
                     choice["market"] = market
                     if market.startswith("No exchange."):
                         problem = market
+                if d.get("quests"):
+                    quests.advance(d)
                 row = activity.result(d, p, s, choice, start, logs[key]["id"], problem)
                 facts = experience.evidence(d, p, s, row, heard_by[key])
                 audience = list(dict.fromkeys([*s["active"], *s["players"]]))
@@ -1569,12 +1622,13 @@ async def generate(wid, sid):
                 )[-3:]
                 draft = (
                     activity.narration_draft(d, s, p, before)
-                    if (s.get("ambient") or s.get("reply_to")) and "document" not in facts
+                    if (s.get("ambient") or s.get("reply_to")) and op not in ("quest","quest_offer") and "document" not in facts
                     else None
                 )
                 pending_memory.append((p, row, facts, audience, draft))
                 d["npcs"][key]["revision"] = uid()
             town.record(d, s, before)
+            quest_links.heard(d,s,before,listeners)
             for key, choice in zip(ids, choices):
                 if not narrator and choice["leave"]:
                     s["active"].remove(key)
@@ -1738,10 +1792,12 @@ async def interact(wid: str, sid: str, op: str, b: dict):
         player_marker(d, u, "player_message_from", "First player message")
         message(s, u, speech, action)
         town.record(d, s, len(s["messages"]) - 1)
+        quest_links.heard(d,s,len(s["messages"])-1)
     elif op == "trade":
         result = trade(d, s, s["user"], b)
         result["request_id"] = rid
         d["transactions"][uid()] = result
+        quest_links.commit_transfer(d,next(reversed(d["transactions"])))
     else:
         require(False, "Unknown operation", 404)
     save(d)

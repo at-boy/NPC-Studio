@@ -77,6 +77,7 @@ class Store:
             data = dict(
                 world=w, users={}, npcs={}, sessions={}, transactions={}, logs={}
             )
+            data["quests"] = read(folder / "quests.json", {})
             data["items"] = read(folder / "items.json", {})
             if (folder / "timeline.json").exists():
                 data["timeline"] = read(folder / "timeline.json")
@@ -135,6 +136,7 @@ def documents(data):
         },
         "log-index": data["logs"],
         "items": data.get("items", {}),
+        "quests": data.get("quests", {}),
     }
     if "timeline" in data:
         files["timeline"] = data["timeline"]

@@ -63,7 +63,7 @@ async def run(d, api):
     token = trial_time.set(w["clock_world"])
     try:
         if e["status"] == "ready":
-            activity.record(d, "Experiment", "Seven-day observation started")
+            activity.record(d, "Experiment", f"{e['duration']}-hour observation started")
         e["status"] = "running"
         api.save(d)
         while e["hours"] < e["duration"]:
@@ -101,7 +101,7 @@ async def run(d, api):
             await asyncio.sleep(0)
         await settle(d, api)
         e["status"] = "complete"
-        activity.record(d, "Experiment", "Seven days complete", "World clock stopped")
+        activity.record(d, "Experiment", f"{e['duration']} hours complete", "World clock stopped")
     except asyncio.CancelledError:
         e["status"] = "paused"
         raise
