@@ -128,3 +128,13 @@ dialog input[type=datetime-local]{min-width:0}
 .chat-line{border-left:3px solid var(--gold);padding-left:14px}
 .chat-line p{white-space:pre-wrap;margin-top:4px}
 #chat-filters .inline label{cursor:pointer}
+.character-links{display:grid;grid-template-columns:1.12fr .86fr 1.12fr;gap:4px}
+.character-links button{font-size:clamp(11px,4.35cqi,13px);padding:9px 1px;background:var(--paper);font-weight:500;overflow-wrap:anywhere}
+.character-links strong{display:block;color:var(--red);font:22px var(--serif);margin-bottom:4px}
+.record-note{white-space:pre-wrap;overflow-wrap:anywhere}
+.cards>.card:has(.character-links){container-type:inline-size}
+@container(max-width:229px){
+ .character-links{grid-template-columns:1fr}
+ .character-links button{display:flex;align-items:center;gap:10px;padding:8px 10px;font-size:14px}
+ .character-links strong{margin:0}
+}
