@@ -354,9 +354,9 @@ def edit_npc(d, b):
     p["relationship_groups"] = {
         i: group
         for i, group in p.get("relationship_groups", {}).items()
-        if i in relations and relations[i] == p["relationships"].get(i)
+        if i in relations and text(relations[i]) == text(p["relationships"].get(i, ""))
     }
-    if key and p["goals"] != d["npcs"][key]["goals"]:
+    if key and p["goals"] != text(d["npcs"][key]["goals"], 16000):
         p.pop("goal_group", None)
     p["relationships"] = {i: text(v) for i, v in relations.items()}
     memories = b.get("memories", p["memories"])

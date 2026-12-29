@@ -261,3 +261,36 @@ def test_edit_during_round(client, monkeypatch):
     c.post(path + "/cancel", json=user).raise_for_status()
     assert wait(c, sid)["round"] == 0
     assert c.post(W + "/admin/npcs", json=p).is_success
+
+
+def test_unrelated_edit_preserves_group_restriction():
+    d = store.founding()
+    ids = list(d["npcs"])
+    s = domain.create_session(d, dict(npcs=ids[:2]), True)
+    p = d["npcs"][ids[0]]
+    domain.apply(
+        d,
+        s,
+        ids[0],
+        dict(
+            speech="",
+            action="",
+            leave=False,
+            relationship_id=ids[1],
+            relationship="Secret trust  ",
+            goal="Guard the pearl ",
+        ),
+    )
+    server.edit_npc(
+        d,
+        dict(
+            id=p["id"],
+            name=p["name"],
+            private=True,
+            goals="Guard the pearl",
+            relationships={ids[1]: "Secret trust"},
+        ),
+    )
+    s["active"].append(ids[2])
+    projected = server.inputs(d, s, ids[0])[0]
+    assert not projected["goals"] and ids[1] not in projected["relationships"]
