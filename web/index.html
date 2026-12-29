@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NPC Studio · Conversations</title>
+<link rel="stylesheet" href="/static/chat.css">
+<script defer src="/static/chat.js"></script>
+</head>
+<body>
+<button id="shade" hidden aria-label="Close menu"></button>
+<aside id="rail">
+  <header><svg width="40" height="44" viewBox="0 0 40 44" fill="none" stroke="currentColor"><path d="M20 1 36 22 20 43 4 22Z M20 4Q20 22 2 22Q20 22 20 40Q20 22 38 22Q20 22 20 4Z" /><circle cx="20" cy="22" r="13"/><circle cx="20" cy="22" r="3" fill="currentColor"/></svg>NPC Studio<button id="hide" class="mobile" aria-label="Close">×</button></header>
+  <button id="new" data-icon="plus">New conversation</button>
+  <div class="label">Conversations</div>
+  <section id="history"></section>
+  <footer>
+    <button id="pack" data-icon="pack" disabled>My inventory</button>
+    <a href="/admin" data-icon="gear">Administration</a>
+    <button id="identity" data-icon="user">Choose username</button>
+  </footer>
+</aside>
+<main>
+  <nav>
+    <button id="show" class="mobile" aria-label="Open menu" data-icon="menu"></button>
+    <span class="icon" data-icon="globe"></span>
+    <select id="world" aria-label="World"></select>
+    <button id="quick" aria-label="Inventory" data-icon="pack" disabled>Inventory</button>
+  </nav>
+  <section id="lobby">
+    <div class="eyebrow label">New conversation</div>
+    <h1>Choose your company</h1>
+    <p>Pick one character for a one-on-one exchange or several for a group conversation.</p>
+    <form id="enter">
+      <label for="username">Your username</label>
+      <input id="username" autocomplete="username" required maxlength="48" placeholder="Enter your name">
+      <button class="primary">Continue →</button>
+      <small>No password required. Anyone using this name can access its history and possessions.</small>
+    </form>
+    <div id="roster"></div>
+    <div id="launch"><span id="count"></span><button id="begin" class="primary" disabled>Start conversation →</button></div>
+  </section>
+  <section id="thread" hidden>
+    <div id="threadHead"><button id="back" aria-label="Back to roster" data-icon="back"></button><div id="party"></div><button id="end">End session</button></div>
+    <div id="log" role="log" aria-label="Conversation"></div>
+    <div id="state" role="status"></div>
+    <form id="compose">
+      <input id="action" placeholder="Describe an action (optional)" aria-label="Narrated action">
+      <textarea rows="2" id="speech" placeholder="Speak to the room…" aria-label="Dialogue"></textarea>
+      <div><button type="button" id="trade" data-icon="trade">Trade</button><button type="button" id="stop" hidden>Cancel reply</button><button id="send" class="primary">Send →</button></div>
+    </form>
+  </section>
+</main>
+<dialog id="modal"><header><h2 id="heading"></h2><button id="dismiss" aria-label="Close">×</button></header><section id="content"></section></dialog>
+<p id="alert" hidden role="alert"></p>
+</body></html>
