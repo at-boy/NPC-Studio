@@ -96,7 +96,7 @@ def test_narrator_isolated(client, monkeypatch, root):
         == 409
     )
 
-    async def stream(client, url, request, llama, partial, log):
+    async def stream(client, url, request, llama, partial, log, started):
         raw = json.dumps(request)
         assert (
             "Blue lanterns" in raw and "misplaced" not in raw and "inventory" not in raw
