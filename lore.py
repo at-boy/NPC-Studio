@@ -37,9 +37,11 @@ def _origins(d, actor, sender=None):
 
 
 def _artifact_event(d, actor, item, kind, fact="", origins=(), target=""):
-    d["world"].setdefault("lore_events", []).append(
-        dict(id=uid(), time=now(), actor=actor, item=item["id"], kind=kind,
-             fact=fact, origins=sorted(origins), target=target, other="", session=""))
+    event = dict(id=uid(), time=now(), actor=actor, item=item["id"], kind=kind,
+                 fact=fact, origins=sorted(origins), target=target, other="", session="")
+    if kind in ("document", "publish"):
+        event["recorded_text"] = _facts(d)[fact]["text"]
+    d["world"].setdefault("lore_events", []).append(event)
 
 
 def recordable(d, p):

@@ -204,3 +204,19 @@ def test_stale_copy_cannot_publish_or_teach_revised_claim(scene):
     act(d, "Ada", "document", copy, target="story")
     assert act(d, "Bram", "read", copy)["learned"][0]["text"] == "The casting was diluted."
     assert any(e["kind"] == "publish" for e in lore._events(d))
+
+
+def test_new_assignment_requires_current_text_evidence(scene):
+    d, book, copy, rock = scene
+    p = d["npcs"]["Ada"]
+    act(d, "Ada", "document", copy, target="story")
+    steps = [dict(kind="document", item=copy, fact="story"),
+             dict(kind="publish", item=copy, fact="story", target="")]
+    assert all(quests._state_met(d, p, step) for step in steps)
+    d["world"]["facts"][1]["text"] = "The casting was diluted."
+    assert not any(quests._state_met(d, p, step) for step in steps)
+    q = quests.create(d, "admin", dict(title="Correct it", assignee="Ada", steps=steps))
+    quests.respond(d, "Ada", q["id"], "accept")
+    assert q["index"] == 0
+    act(d, "Ada", "document", copy, target="story")
+    assert q["status"] == "completed"
