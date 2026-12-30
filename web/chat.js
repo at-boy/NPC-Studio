@@ -10,6 +10,7 @@ const paths={
   plus:"M12 4v16M4 12h16",
   gear:"M4 4v16M12 4v16M20 4v16M1 9h6M9 15h6M17 7h6",
   globe:"M12 2a10 10 0 1 0 .1 0M12 2a4 10 0 1 0 .1 0M2 12h20",
+  quest:"M5 21V3m0 1c5-4 9 4 15 0v10c-6 4-10-4-15 0",
   pack:"M9 5V2h6v3M5 20V9a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v11H5ZM8 20v-7h8v7M9 9h6",
   trade:"M2 8h19l-5-5M22 16H3l5 5",
   bubble:"M4 4h16v13H9l-5 4Z"
@@ -582,7 +583,7 @@ function drawRoster(){
 function render(){
   drawQuestNotice();
   $("journal").disabled=!data.user;
-  $("journal").textContent="My quests"+(data.user?" · "+(data.quests||[]).filter(q=>["active","offered"].includes(q.status)).length:"");
+  $("journal").replaceChildren(icon("quest"),"My quests"+(data.user?" · "+(data.quests||[]).filter(q=>["active","offered"].includes(q.status)).length:""));
   const s=active();
   drawSurroundings();
   drawScene(s);
