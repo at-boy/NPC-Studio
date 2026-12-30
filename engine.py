@@ -160,8 +160,16 @@ class InvalidTrade(ValueError):
     """The model proposed an incomplete exchange. Do not execute it."""
 
 
+def unique_fields(pairs):
+    """Reject ambiguous model output before JSON decoding can silently discard choices."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Each response key must appear only once")
+    return fields
+
+
 def _decision(raw, schema, pending):
-    obj = json.loads(raw)
+    obj = json.loads(raw, object_pairs_hook=unique_fields)
     props = schema["properties"]
     if type(obj) is not dict or set(obj) != set(props) or type(obj["leave"]) is not bool:
         raise ValueError("Invalid character decision")
@@ -358,7 +366,7 @@ async def sleep_plan(npc, providers, context, choice, log, transport, world_rule
 
     async def generate():
         await _generate(npc, providers, view, schema, system, lambda _: None, log, transport)
-        plan = json.loads(log["response"])
+        plan = json.loads(log["response"], object_pairs_hook=unique_fields)
         if not isinstance(plan, dict) or set(plan) != set(schema["required"]):
             raise ValueError("Provide sleep_hours and wake_reason")
         hours, reason = plan["sleep_hours"], plan["wake_reason"]
@@ -457,7 +465,7 @@ Return only the answer in speech. Follow the world rules.\n""" + world["rules"]
     schema=_object(dict(speech={"type":"string"}))
     async def generate():
         await _generate({},providers,context,schema,system,partial,log,transport)
-        answer=json.loads(log["response"])
+        answer=json.loads(log["response"], object_pairs_hook=unique_fields)
         if (not isinstance(answer,dict) or set(answer)!={"speech"}
                 or not isinstance(answer["speech"],str) or not answer["speech"].strip()):
             raise ValueError("Invalid narrator response")

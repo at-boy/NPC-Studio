@@ -534,14 +534,6 @@ def _fields(value, fields):
         raise ValueError("Invalid reflection fields")
 
 
-def unique_fields(pairs):
-    """Reject ambiguous model output before JSON decoding can silently discard choices."""
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("Each response key must appear only once")
-    return fields
-
-
 async def reflect(d, p, providers, log, *, transport=None):
     """Review one audience per opportunity. Apply validated results only to the caller's NPC copy."""
     w = d["world"]
@@ -615,7 +607,7 @@ async def reflect(d, p, providers, log, *, transport=None):
 
     async def generate():
         await engine._generate(p, providers, context, schema, system, lambda _: None, log, transport)
-        raw = json.loads(log["response"], object_pairs_hook=unique_fields)
+        raw = json.loads(log["response"], object_pairs_hook=engine.unique_fields)
         return _review_changes(raw, p, refs, episodes, people, group, stamp)
 
     result, archive, updates, changes = await engine.validated(generate, log)

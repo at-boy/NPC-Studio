@@ -159,7 +159,7 @@ async def propose(d, p, parent, providers, log, *, transport=None):
             p, providers, context, schema, system, lambda _: None, log, transport
         )
         try:
-            answer = json.loads(log["response"])
+            answer = json.loads(log["response"], object_pairs_hook=engine.unique_fields)
             require(
                 isinstance(answer, dict)
                 and set(answer) == set(schema["properties"])

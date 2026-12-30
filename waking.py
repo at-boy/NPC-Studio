@@ -72,7 +72,7 @@ async def decide(w, p, triggers, providers, log, *, transport=None):
 
     async def generate():
         await engine._generate(p, providers, context, schema, system, lambda _: None, log, transport)
-        result = json.loads(log["response"], object_pairs_hook=sleep.unique_fields)
+        result = json.loads(log["response"], object_pairs_hook=engine.unique_fields)
         if not isinstance(result, dict) or set(result) != {"hours", "reason"}:
             raise ValueError("Provide only hours and reason for this wake check")
         hours, reason = result["hours"], result["reason"]
