@@ -49,6 +49,12 @@ def _cycle_end(p):
         hours=profile(p)["awake_hours"])
 
 
+def _cycle_fatigue(p, stamp):
+    elapsed = stamp - datetime.fromisoformat(p["condition"]["awake_since"])
+    active = timedelta(hours=profile(p)["awake_hours"])
+    return min(100, max(0, 100 * (elapsed / active)))
+
+
 def can_sleep(w, p):
     """Offer voluntary sleep only outside an enforced active interval."""
     return profile(p)["kind"] != "cycle" or roads.world_now(w) >= _cycle_end(p)
@@ -66,6 +72,29 @@ def can_rise(w, p):
     if rhythm["kind"] in ("daylight", "nocturnal"):
         return not _forbidden(rhythm["kind"], _phase(w, stamp))
     return True
+
+
+def reconfigure(w, p, previously_allowed):
+    """Update a live physical boundary without changing the historical sleep plan."""
+    c = p["condition"]
+    stamp = roads.world_now(w)
+    rhythm = profile(p)
+    if c["state"] != "sleeping":
+        if rhythm["kind"] == "cycle":
+            c["fatigue"] = _cycle_fatigue(p, stamp)
+        return c
+    if not can_rise(w, p):
+        if rhythm["kind"] == "cycle":
+            until = datetime.fromisoformat(c["started"]) + timedelta(hours=rhythm["sleep_hours"])
+        else:
+            edge = "next_sunrise" if rhythm["kind"] == "daylight" else "next_sunset"
+            until = datetime.fromisoformat(_phase(w, stamp)[edge])
+        c["wake_at"] = until.isoformat()
+        c.pop("retry_wake", None)
+    elif not previously_allowed:
+        c["wake_at"] = stamp.isoformat()
+        c.pop("retry_wake", None)
+    return c
 
 
 def init(w, p):
@@ -183,6 +212,8 @@ def _recover(p, stamp, finish):
     sleeping = c["state"] == "sleeping"
     rate = (100 / profile(p)["sleep_hours"] if sleeping else 10) * (1 + c["comfort"] / 200)
     c.update(fatigue=max(0, c["fatigue"] - elapsed * rate), updated=stamp.isoformat())
+    if not sleeping and "awake_since" in c and profile(p)["kind"] == "cycle":
+        c["fatigue"] = _cycle_fatigue(p, stamp)
     entry = p["sleep_history"][-1]
     if (
         sleeping
@@ -240,8 +271,11 @@ def _active(w, p, prev, stamp, exact):
     deadline, cause = _deadline(w, p, prev)
     if stamp < deadline and not exact and stamp - prev < timedelta(minutes=5):
         return False
-    hours = (min(stamp, deadline) - prev).total_seconds() / 3600
-    c["fatigue"] = min(100, c["fatigue"] + hours * 100/profile(p)["awake_hours"])
+    if profile(p)["kind"] == "cycle":
+        c["fatigue"] = _cycle_fatigue(p, min(stamp, deadline))
+    else:
+        hours = (min(stamp, deadline) - prev).total_seconds() / 3600
+        c["fatigue"] = min(100, c["fatigue"] + hours * 100/profile(p)["awake_hours"])
     c["updated"] = min(stamp, deadline).isoformat()
     if stamp >= deadline:
         _start(w, p, "sleep", deadline, 0, True)
@@ -333,6 +367,7 @@ def begin(w, p, mode, comfort=0, hours=None, reason=""):
         _recover(p, stamp, True)
     else:
         require(c["state"] == "awake", "Already resting or asleep", 409)
+        require(mode != "sleep" or can_sleep(w, p), "Still in the active interval", 409)
         _start(w, p, mode, stamp, comfort, hours=hours, reason=reason)
     return c
 

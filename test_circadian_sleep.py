@@ -44,13 +44,19 @@ def test_extended_cycle_checks_survive_restart_and_rest(pair):
     step(pair, 36)
     assert p["condition"]["fatigue"] == pytest.approx(50)
     assert not sleep.can_sleep(w, p)
+    with pytest.raises(HTTPException):
+        sleep.begin(w, p, "sleep")
     started = p["condition"]["awake_since"]
     sleep.begin(w, p, "rest")
-    step(pair, 1)
+    step(pair, .5)
+    assert p["condition"]["fatigue"] == pytest.approx(36.5 / 72 * 100)
+    step(pair, .5)
     assert p["condition"]["awake_since"] == started
     step(pair, 34.5)
+    assert p["condition"]["fatigue"] == pytest.approx(71.5 / 72 * 100)
     sleep.begin(w, p, "rest")
     step(pair, 0.5)
+    assert p["condition"]["fatigue"] == 100
     assert p["condition"]["state"] == "sleeping"
     entry = p["sleep_history"][-1]
     assert entry["forced"] and entry["cause"] == "active interval ended"
@@ -157,3 +163,42 @@ def test_no_missed_model_decisions_are_automated(pair):
     assert sleep.due(w, p)
     assert len(p["sleep_history"]) == 1
     assert p["reflect_due"]
+
+
+def test_reconfigure_sleep_keeps_original_plan_and_updates_boundaries(pair):
+    w, p = pair
+    sleep.begin(w, p, "sleep", hours=2, reason="Catch the ferry")
+    original = json.dumps(p["sleep_history"])
+    step(pair, 1)
+    c = p["condition"]
+    allowed = sleep.can_rise(w, p)
+    p["rhythm"] = dict(kind="cycle", awake_hours=72, sleep_hours=16)
+    sleep.reconfigure(w, p, allowed)
+    assert c["wake_at"] == "2027-01-04T00:00:00+00:00"
+    assert not sleep.can_rise(w, p)
+    p["rhythm"] = dict(kind="nocturnal")
+    sleep.reconfigure(w, p, False)
+    assert c["wake_at"] == "2027-01-03T18:00:00+00:00"
+    w["daylight"] = dict(sunrise="05:00", sunset="15:30", twilight=30)
+    sleep.reconfigure(w, p, False)
+    assert c["wake_at"] == "2027-01-03T15:30:00+00:00"
+    c["retry_wake"] = c["wake_at"]
+    w["daylight"]["sunset"] = "08:30"
+    sleep.reconfigure(w, p, False)
+    assert c["wake_at"] == w["clock_world"]
+    assert c["state"] == "sleeping"
+    assert not c.get("retry_wake")
+    assert "Intended wake time" in sleep.due(w, p)
+    assert json.dumps(p["sleep_history"]) == original
+
+
+def test_reconfigure_unrelated_edit_respects_previous_continue_choice(pair):
+    w, p = pair
+    sleep.begin(w, p, "sleep", hours=1)
+    step(pair, 1)
+    sleep.resolve(w, p, False, 6, "Late shift")
+    allowed = sleep.can_rise(w, p)
+    p["rhythm"] = dict(kind="evening")
+    sleep.reconfigure(w, p, allowed)
+    assert p["condition"]["wake_at"] == "2027-01-03T15:00:00+00:00"
+    assert not sleep.due(w, p)
