@@ -527,6 +527,15 @@ function questBoard(body){
     <option value="abandoned">Abandoned</option><option value="completed">Resolved</option>
     </select></label><small id="quest-count" role="status"></small></div><div id="quest-cards"></div>`;
   const filter=$("#quest-filter"),cards=$("#quest-cards");
+  function reoffer(q){
+    guard(async()=>{
+      if(!confirm("Assign “"+q.title+"” to "+passport(q.assignee)+" now? Current requirements will be checked and the existing history kept."))return;
+      const result=await request(base()+"reoffer",{id:q.id});
+      await load(true);
+      draw(true);
+      toast((result.status==="completed"?"Resolved":"Assigned")+" · "+q.title);
+    });
+  }
   let previous="";
   function draw(force=false){
     const writable=!data.trial_mode||data.grant_enabled;
@@ -535,7 +544,7 @@ function questBoard(body){
     if(!force&&(signature===previous||cards.querySelector("details[open]")||cards.contains(document.activeElement)))return;
     previous=signature;
     $("#quest-count").textContent=rows.length+" of "+data.quests.length+" quests";
-    if(rows.length)cards.replaceChildren(QuestBook.journal({...data,quests:rows},null,writable?editQuest:null));
+    if(rows.length)cards.replaceChildren(QuestBook.journal({...data,quests:rows},null,writable?editQuest:null,writable?reoffer:null));
     else cards.innerHTML=empty("No quests match this view.");
   }
   filter.onchange=()=>draw(true);

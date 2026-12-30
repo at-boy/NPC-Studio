@@ -579,7 +579,7 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"quests","admin/quests","admin/grant","users","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","admin/quests","admin/reoffer","admin/grant","users","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
                     or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon)",suffix)
                 )
@@ -1000,9 +1000,9 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     d = get(wid)
     w = d["world"]
     result = {}
-    if section == "quests":
+    if section in ("quests","reoffer"):
         async with asynccontextmanager(player_clock)():
-            result = quests.assign(d, b)
+            result = quests.assign(d, b) if section=="quests" else quests.reoffer(d,b.get("id"))
             save(d)
             return result
     if section == "grant":

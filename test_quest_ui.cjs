@@ -47,3 +47,10 @@ test("reuse posts independent recipients and editable steps without the original
      {kind:"message",target:"c",message:"News"}]});
  assert.equal(src.title,"Supplies");
 });
+test("reoffer only appears for pending administrator offers to NPCs",()=>{
+ const people=[{id:"a",kind:"npc"},{id:"b",kind:"player"}];
+ const q={issuer:"admin",assignee:"a",status:"offered"};
+ assert.equal(book.canReoffer(q,people),true);
+ for(const edit of [{issuer:"b"},{assignee:"b"},{status:"declined"},{status:"active"},{status:"completed"}])
+   assert.equal(book.canReoffer({...q,...edit},people),false);
+});

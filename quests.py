@@ -317,3 +317,15 @@ def assign(d, body):
     d.setdefault("quests",{}).update(staged["quests"])
     rows = list(staged["quests"].values())
     return rows if multiple else rows[0]
+
+
+def reoffer(d, key):
+    """Apply the current admin assignment rule once to a legacy NPC offer."""
+    q = d.get("quests",{}).get(text(key,80,True))
+    require(q, "Quest not found", 404)
+    require(q["issuer"]=="admin" and q["assignee"] in d["npcs"]
+            and q["status"]=="offered", "Only pending admin offers to NPCs can be reoffered", 409)
+    q.update(status="active",assigned=True)
+    _record(q, "Reoffered and assigned by administrator")
+    _advance(d,q,[])
+    return q

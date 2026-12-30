@@ -23,7 +23,10 @@ const QuestBook=(()=>{
     if(q.status==="active"&&q.assigned)return "Assigned";
     return {active:"Accepted",offered:"Offered",declined:"Declined",abandoned:"Abandoned",completed:"Resolved"}[q.status]||"Unknown";
   }
-  function journal(data,respond,reuse){
+  function canReoffer(q,people){
+    return q.status==="offered"&&q.issuer==="admin"&&people.some(p=>p.id===q.assignee&&p.kind==="npc");
+  }
+  function journal(data,respond,reuse,reoffer){
     const root=node("div","","questbook");
     if(!data.quests.length)root.append(node("p","No quests yet. Offer the first one."));
     for(const q of [...data.quests].reverse()){
@@ -46,6 +49,7 @@ const QuestBook=(()=>{
       for(const h of q.history)history.append(node("p",new Date(h.time).toLocaleString(undefined,
         {timeZone:data.world.timezone})+" · "+h.text));
       card.append(list,history);
+      if(reoffer&&canReoffer(q,o.people))card.append(button("Reoffer",()=>reoffer(q)));
       if(reuse)card.append(button("Reuse quest",()=>reuse(q)));
       if(respond&&q.assignee===data.user.id){
         for(const a of q.status==="offered"?["Accept","Decline"]:q.status==="active"?["Abandon"]:[])
@@ -131,5 +135,5 @@ const QuestBook=(()=>{
     else append();
     return box;
   }
-  return {journal,editor,stepLabel,statusLabel};
+  return {journal,editor,stepLabel,statusLabel,canReoffer};
 })();
