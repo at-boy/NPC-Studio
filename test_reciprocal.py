@@ -56,3 +56,24 @@ def test_private_reply_can_disclose_and_ask_or_decline():
     for bad in (dict(share="Share Metal with Cleo"),dict(choice=share),dict(share=ask)):
         with pytest.raises(ValueError):
             decision(**bad)
+
+
+def test_sharing_does_not_invalidate_simultaneous_followup(d):
+    s=pair("Cleo","Ada")
+    s.update(reply_to="Ada",npcs=s["active"].copy())
+    act(d,"Cleo","Ada","ask",session=s)
+    for i in range(7):
+        d["world"]["facts"].insert(0,dict(id=str(i),topic="Extra "+str(i),text="Note",sources=["Ada"],conflict=""))
+    n=dict(d["npcs"]["Ada"],physical={})
+    world=dict(options={})
+    lore.add_choices(d,n,world,s["active"],s)
+    menu=world["options"]
+    followup=menu["Ask Cleo about Casting"][1]
+    lore.disclose(d,n,s,menu,"Share Casting with Cleo",followup)
+    assert [row["kind"] for row in d["world"]["lore_events"]]==["ask","share","ask"]
+
+
+def test_staged_conversation_defaults_to_unlimited(d):
+    import domain
+    assert domain.create_session(d,dict(npcs=["Ada","Cleo"]),True)["max_rounds"]==0
+    assert domain.create_session(d,dict(npcs=["Ada","Cleo"],max_rounds=3),True)["max_rounds"]==3

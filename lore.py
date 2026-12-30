@@ -330,19 +330,32 @@ def add_choices(d, p, world, ids, session):
         world["options"][label] = ("lore", option["target"])
 
 
-def disclose(d, p, session, menu, label):
+def disclose(d, p, session, menu, label, followup=None):
     """Revalidate a model-selected disclosure before any movement or departure."""
     op, target = menu.get(label, ("", None))
     require(session.get("reply_to") == p["id"] and not session.get("public")
             and not session.get("players") and op == "lore" and target["kind"] == "share",
             "Unavailable disclosure", 409)
-    return apply(d, p, session, target)
+    # Sharing can remove an answered question from the bounded menu.
+    # Check both choices against the same snapshot before writing either event.
+    legal = [o["target"] for o in choices(d, p["id"], session)]
+    require(target in legal and (followup is None or
+            (followup in legal and followup["kind"] != "share")), "Unavailable exchange", 409)
+    event = _record_choice(d, p, session, target)
+    if followup is not None:
+        _record_choice(d, p, session, followup)
+    return event
 
 
 def apply(d, p, session, target):
     actor = p["id"]
     require(any(target == o["target"] for o in choices(d, actor, session)),
             "This knowledge action is unavailable", 409)
+    return _record_choice(d, p, session, target)
+
+
+def _record_choice(d, p, session, target):
+    actor = p["id"]
     kind, key, listener = target["kind"], target["fact"], target["target"]
     fact = _facts(d).get(key)
     sender = listener if p.get("private") and kind == "share" else None

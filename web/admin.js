@@ -1785,7 +1785,7 @@ async function command(cmd,id){
         <small>Choose at least two available characters here. After creating a session, step through rounds or run automatically.</small>
         <div id="attendees" class="stack"></div>
         ${check("public","Public conversation · read-only for players present here",false)}
-        ${field("topic","Conversation topic","","area")}${field("max_rounds","Round limit",10,"number","required min=1 max=1000")}`,"sessions","","Create session");
+        ${field("topic","Conversation topic","","area")}${field("max_rounds","Optional round limit · 0 keeps the conversation open",0,"number","required min=0 max=1000")}`,"sessions","","Create session");
       const picker=$("dialog [name=location]");
       picker.onchange=()=>{
         const local=data.npcs.filter(n=>n.status!=="draft"&&n.condition?.state!=="sleeping"&&(n.location||"")===picker.value);

@@ -1932,12 +1932,13 @@ async def generate(wid, sid):
                 sleep.contact(d["world"], p, [*s["players"], *s["active"]])
                 if choice.get("share"):
                     try:
-                        lore.disclose(d, p, s, inputs_menu[key], choice["share"])
+                        lore.disclose(d, p, s, inputs_menu[key], choice["share"],
+                                      target if op == "lore" else None)
                         choice["disclosed"] = choice["share"]
                     except HTTPException as error:
                         choice["share_error"] = str(error.detail)
                 try:
-                    if op == "lore":
+                    if op == "lore" and not choice.get("disclosed"):
                         lore.apply(d,p,s,target)
                     elif op in ("commission","delegate"):
                         require(not s.get("public") and target[-1] in s["players"]+s["active"],

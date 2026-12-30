@@ -18,7 +18,7 @@ A character can refer to other users when relevant unless its rules forbid it. B
 
 An NPC can occupy only one active session within a world. A user can talk to one NPC or a group. An admin can convene two or more NPCs without a user. Each model independently chooses whether to speak, perform a narrated action, remain silent or leave. Leaving frees that NPC immediately.
 
-Administrator-staged NPC sessions support manual stepping and autonomous play with a configurable round limit. Spontaneous conversations have no turn limit. Record real-world timestamps in UTC and display them in local time. Give characters a sense of elapsed time since prior meetings. Reserve fictional calendars for later.
+Administrator-staged NPC sessions support manual stepping and autonomous play with no default limit. An administrator may set a stopping point for a staged experiment. Spontaneous conversations have no turn limit. Record real-world timestamps in UTC and display them in local time. Give characters a sense of elapsed time since prior meetings. Reserve fictional calendars for later.
 
 ## Dialogue, actions and possessions
 

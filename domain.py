@@ -92,10 +92,10 @@ def create_session(d, body, admin):
             "Everyone must be in the same place",
             409,
         )
-    cap = body.get("max_rounds", 10) if admin else 0
+    cap = body.get("max_rounds", 0) if admin else 0
     require(
-        type(cap) == int and (not admin or 1 <= cap <= 1000),
-        "Round limit must be 1 to 1000",
+        type(cap) == int and (not admin or 0 <= cap <= 1000),
+        "Use 0 for no limit or 1 to 1000 rounds",
     )
     return dict(
         id=uid(),
