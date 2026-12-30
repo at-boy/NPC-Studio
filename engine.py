@@ -83,7 +83,10 @@ def _projection(npc, world, people, objects, session):
     context["available_listeners"] = [p["name"] for p in participants if p["id"] != npc["id"] and "name" in p]
     if session.get("ambient"):
         context["available_listeners"].extend(session.get("local_listeners", []))
-    if "physical" in me:
+    sleepless = me.get("physical", {}).get("rhythm", {}).get("kind") == "sleepless"
+    if sleepless:
+        context["fatigue_rules"] = dict(requires_sleep=False, awake_per_hour=0)
+    elif "physical" in me:
         rhythm = me["physical"].get("rhythm", {})
         rate = 100 / rhythm.get("awake_hours", 20)
         recovery = 100 / rhythm.get("sleep_hours", 8)
@@ -361,10 +364,12 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
                    "Otherwise use 0 and an empty string. You can reconsider at a wake check. "
                    "Morning and evening are preferences. Nocturnal means awake only between sunset "
                    "and sunrise, daylight only between sunrise and sunset. Cycle has a fixed awake limit and minimum sleep.")
+    if npc.get("physical", {}).get("reserved_rewards"):
+        system += "\nReserved rewards belong only to the named recipient. Decide when to choose Hand reward or Collect reward if available. Speech alone cannot transfer them."
     if "quest_journal" in npc.get("physical", {}):
         system += "\nYour quest_journal is verified progress. Quest offers are optional. Offered requirements are previews only. met_now means a condition already holds. Accepting checks current conditions. Choose whether to accept, decline, abandon or pursue them. Use the actual transfer choice to give items. Speech alone cannot transfer an item."
     if any(op == "quest_offer" for op, _ in moves.values()):
-        system += '\nTo propose a quest, select Offer quest and use writing for a JSON array of steps such as [{"kind":"visit","target":"Harbour"}]. Use names from quest_choices. Kinds: visit (target place), meet (target person), message (target person, message), obtain (item), deliver (item, target person). Use goal or speech for title.'
+        system += '\nTo propose a quest, select Offer quest and use writing for a JSON array of steps such as [{"kind":"visit","target":"Harbour"}]. Use names from quest_choices. Kinds: visit (target place), meet (target person), message (target person, message), obtain (item), deliver (item, target person). Use goal or speech for title. To pledge your own items instead of offering an unpaid quest, wrap the array as {"steps":[...],"reward":{"type":"exact name from reward_types","quantity":1}}. The items are reserved immediately. After completion, meet the recipient and choose Hand reward to transfer them.'
     if "target" in schema["properties"]:
         system += "\n" + _TRADE
     if session.get("ambient") or session.get("reply_to"):
@@ -381,6 +386,9 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
         system += "\nThis is a private conversation. Consider your partner's last words and your own aims. Stay with leave=false keeps the exchange open for their next reply. You can ask, explain, disagree, act, or stay silent. Set leave=true to finish when you wish, including when you have nothing more to discuss. Moving, sleeping or resting ends the conversation. A promise does not perform an action."
     if session.get("ambient"):
         system += "\nThis is a free moment. A Talk privately choice addresses only that person. Otherwise speech is public. Do not invent a listener."
+    if context.get("fatigue_rules", {}).get("requires_sleep") is False:
+        system = system.replace("Consider your time until exhaustion and whether you want to sleep or rest.",
+                                "You do not tire and do not require sleep.")
     await _generate(npc,providers,context,schema,system,partial,log,transport)
     choice = _decision(log["response"], schema, context["pending"])
     if plan and moves[choice["travel"]][0] == "sleep":

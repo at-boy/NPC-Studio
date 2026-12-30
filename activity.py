@@ -46,6 +46,7 @@ def result(d, p, s, choice, start, log, error=""):
     op, target = choice["selected"]
     w = d["world"]
     kinds = dict(
+        reward="Quest reward",
         quest="Quest",
         quest_offer="Quest",
         move="Movement",

@@ -171,7 +171,7 @@ def stack_ids(d, p):
              and not any(o.get(flag) for flag in ("unique", "container", "writable"))}
     groups = {}
     for item in d.get("items", {}).values():
-        if (item["holder"] == "person:" + p["id"] and item["owner"] == p["id"]
+        if (not item.get("reward_for") and item["holder"] == "person:" + p["id"] and item["owner"] == p["id"]
                 and item["type"] in kinds and item["visibility"] == "visible"
                 and not item["title"] and not item["entries"]):
             groups.setdefault(item["type"], []).append(item["id"])

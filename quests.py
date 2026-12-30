@@ -4,7 +4,7 @@ from copy import deepcopy
 import community
 import estate
 import goods
-from domain import available_npc, person, require, text
+from domain import available_npc, person, receipt, require, stack_ids, text
 from store import now, uid
 
 
@@ -71,6 +71,189 @@ def _record(q, description, event_id=None):
     q["history"].append(entry)
 
 
+def owned_rewards(d, p):
+    """Eligible stacks and individual props. Do not expose contents of containers."""
+    kinds = {t["id"]: t for t in d["world"]["objects"]
+             if t.get("portable", True) and t.get("tradeable", True)}
+    groups = stack_ids(d, p)
+    choices = []
+    grouped = set()
+    for key, t in kinds.items():
+        copies = groups.get(key, [])
+        grouped.update(copies)
+        count = len(copies) + p["inventory"].get(key, 0)
+        if count and not t.get("unique"):
+            choices.append(dict(id=key, name=t["name"], count=count))
+    occupied = {i["holder"][5:] for i in d["items"].values() if i["holder"].startswith("item:")}
+    excluded = grouped | occupied
+    for i in goods.visible(d, p):
+        if (i["holder"] == "person:" + p["id"] and i["owner"] == p["id"]
+                and i["type"] in kinds and i["id"] not in excluded):
+            choices.append(dict(id=i["id"], name=(i["title"] or kinds[i["type"]]["name"])
+                                + " · " + i["id"][:6], count=1))
+    return choices
+
+
+def _pledge(d, q, raw):
+    giver = person(d, q["issuer"])
+    require(isinstance(raw, dict) and set(raw) <= {"type", "quantity"}
+            and q["issuer"] != q["assignee"], "Offer only your own items to another character", 403)
+    key = text(raw.get("type"), 80, True)
+    count = goods.quantity(raw)
+    option = next((o for o in owned_rewards(d, giver) if o["id"] == key), None)
+    require(option and option["count"] >= count, "Reward no longer available", 409)
+    via = "person:" + giver["id"]
+    if key in d["items"]:
+        ids = [key]
+    else:
+        ids = stack_ids(d, giver).get(key, [])[:count]
+        units = count - len(ids)
+        if units:
+            batch = goods.place_many(d, dict(type=key, quantity=units, holder=via))
+            ids.extend(batch["ids"])
+            giver["inventory"][key] -= units
+            if not giver["inventory"][key]:
+                del giver["inventory"][key]
+    for k in ids:
+        d["items"][k].update(reward_for=q["assignee"], reward_quest=q["id"])
+    giver["revision"] = uid()
+    q["pledge"] = ids
+    q["reward"] = dict(type=d["items"][ids[0]]["type"], quantity=count, via=via,
+                       source=giver["name"], name=option["name"], personal=True)
+
+
+def _release(d, q):
+    if not q.get("pledge"):
+        return
+    for key in q.pop("pledge"):
+        item = d["items"][key]
+        item.pop("reward_for")
+        item.pop("reward_quest")
+    person(d, q["issuer"])["revision"] = uid()
+    _record(q, "Reserved items returned to giver · " + reward_label(q["reward"]))
+    q["reward"]["released"] = True
+
+
+def reward_spec(d, raw, assignee):
+    """Only administrators may promise newly created items."""
+    if raw is None:
+        return None
+    require(isinstance(raw, dict), "Invalid reward")
+    key = text(raw.get("type"), 80, True)
+    kind = _type(d, key)
+    require(kind and kind.get("portable", True) and not kind.get("unique"),
+            "Choose a portable, non-unique reward type")
+    via = text(raw.get("via"), 160, True)
+    if via.startswith("place:"):
+        require(_place(d, via[6:]), "Unknown reward location")
+        label = community.label(d["world"], via[6:])
+        if not via[6:] and d["world"].get("experiment"):
+            label = "Town Square"
+    elif via.startswith("person:"):
+        keeper = d["npcs"].get(via[7:])
+        require(keeper and keeper.get("status", "released") == "released"
+                and via != "person:" + assignee, "Choose another released NPC to hold the reward")
+        label = keeper["name"]
+    else:
+        require(via == "system", "Choose system, location or NPC delivery")
+        label = "System"
+    return dict(type=key, quantity=goods.quantity(raw), via=via, name=kind["name"], source=label)
+
+
+def reward_label(spec):
+    return f"{spec['quantity']} × {spec['name']} · {spec['source']}" if spec else "No reward"
+
+
+def _pay(d, q, spec):
+    require(not q.get("payout"), "Reward already issued", 409)
+    if not spec:
+        return
+    recipient = q["assignee"]
+    require(person(d, recipient), "Unknown reward recipient", 409)
+    if spec.get("personal"):
+        require(q.get("pledge"), "The original reward has already been returned", 409)
+        q["payout"] = dict(spec, state="reserved", ids=q.pop("pledge"), issued=now())
+        _record(q, "Ready for handoff · " + reward_label(spec))
+        return
+    direct = spec["via"] == "system"
+    holder = "person:" + recipient if direct else spec["via"]
+    batch = goods.place_many(d, dict(type=spec["type"], quantity=spec["quantity"], holder=holder))
+    if not direct:
+        for key in batch["ids"]:
+            d["items"][key].update(reward_for=recipient, reward_quest=q["id"])
+    q["payout"] = dict(spec, state="delivered" if direct else "reserved",
+                       ids=batch["ids"], issued=now())
+    _record(q, ("Reward delivered · " if direct else "Reward reserved · ") + reward_label(spec))
+
+
+def administer(d, body):
+    """Record an override separately from the evidence for individual steps."""
+    q = d.get("quests", {}).get(text(body.get("id"), 80, True))
+    require(q, "Quest not found", 404)
+    action = body.get("action")
+    require(action in ("cancel", "complete", "reward"), "Unknown quest operation")
+    require(q["status"] in ("offered", "active", "declined", "abandoned")
+            and not q.get("payout"), "Quest already closed", 409)
+    require(body.get("expected") == q["status"] and body.get("history_length") == len(q["history"]),
+            "Quest changed. Refresh and review it again.", 409)
+    if action == "reward":
+        require(q["status"] in ("offered", "active") and "reward" in body, "Quest is not open")
+        spec = reward_spec(d, body["reward"], q["assignee"])
+        _release(d, q)
+        _record(q, "Administrator changed reward from " + reward_label(q.get("reward"))
+                + " to " + reward_label(spec))
+        q["reward"] = spec
+        return q
+    mode = body.get("payment")
+    require(mode in ("original", "none", "replacement"), "Choose a reward option")
+    raw = q.get("reward") if mode == "original" else body.get("reward")
+    require(mode == "none" or raw is not None, "Choose a reward")
+    spec = None
+    if mode == "original" and raw.get("personal"):
+        spec = raw
+    elif mode != "none":
+        spec = reward_spec(d, raw, q["assignee"])
+    _pay(d, q, spec)
+    _release(d, q)
+    q["override"] = dict(at=now(), previous=q["status"], payment=mode)
+    q["status"] = "completed" if action == "complete" else "cancelled"
+    _record(q, "Administrator marked quest " + q["status"] + " · " + reward_label(spec))
+    return q
+
+
+def claimable(d, actor, q):
+    payout = q.get("payout")
+    if not payout or payout["state"] != "reserved":
+        return False
+    via = payout["via"]
+    if via.startswith("place:"):
+        return (actor == q["assignee"] and person(d, actor)["location"] == via[6:]
+                and _present(d, actor, actor))
+    return (via == "person:" + actor and _present(d, actor, actor)
+            and _together(d, actor, q["assignee"]))
+
+
+def claim(d, actor, key):
+    q = d.get("quests", {}).get(text(key, 80, True))
+    require(q and claimable(d, actor, q), "Reward unavailable here", 409)
+    payout = q["payout"]
+    copies = [d["items"].get(k) for k in payout["ids"]]
+    require(all(i and i.get("reward_for") == q["assignee"] and i.get("reward_quest") == key
+                and i["holder"] == payout["via"] for i in copies), "Reward reservation changed", 409)
+    for item in copies:
+        item.update(holder="person:" + q["assignee"], owner=q["assignee"], found=[])
+        item.pop("reward_for")
+        item.pop("reward_quest")
+    recipient = person(d, q["assignee"])
+    recipient["revision"] = uid()
+    receipt(d, recipient, person(d, actor), "Received quest reward · " + reward_label(payout))
+    if payout["via"].startswith("person:"):
+        person(d, actor)["revision"] = uid()
+    payout.update(state="delivered", delivered=now())
+    _record(q, "Reward collected · " + reward_label(payout))
+    return q
+
+
 def create(d, issuer, body):
     """Offer, never auto-accept. Discard client progress, status and history."""
     require(isinstance(body, dict))
@@ -85,6 +268,11 @@ def create(d, issuer, body):
              title=text(body.get("title"), 160, True),
              steps=[_step(d, step, assignee, issuer) for step in raw],
              status="offered", index=0, history=[])
+    if body.get("reward") is not None:
+        if issuer == "admin":
+            q["reward"] = reward_spec(d, body["reward"], assignee)
+        else:
+            _pledge(d, q, body["reward"])
     _record(q, "Quest offered")
     d.setdefault("quests", {})[q["id"]] = q
     return q
@@ -92,12 +280,19 @@ def create(d, issuer, body):
 
 def respond(d, actor, qid, action):
     q = d.get("quests", {}).get(text(qid, 80, True))
+    if action == "handoff":
+        require(q and q["issuer"] == actor and actor in d["users"], "Quest unavailable", 404)
+        return claim(d, actor, qid)
     require(q and q["assignee"] == actor, "Quest unavailable", 404)
+    if action == "claim":
+        return claim(d, actor, qid)
     transitions = {"accept": ("offered", "active"), "decline": ("offered", "declined"),
                    "abandon": ("active", "abandoned")}
     require(isinstance(action, str) and action in transitions, "Unknown quest response")
     expected, status = transitions[action]
     require(q["status"] == expected, "The quest has already changed", 409)
+    if status in ("declined", "abandoned"):
+        _release(d, q)
     q["status"] = status
     _record(q, "Quest accepted" if status == "active" else "Quest " + status)
     if status == "active":
@@ -109,7 +304,7 @@ def _carried(d, p, key):
     """Stacks plus physical items carried directly or inside a carried container."""
     count = p["inventory"].get(key, 0)
     for item in d["items"].values():
-        if key in (item["id"], item["type"]):
+        if not item.get("reward_for") and key in (item["id"], item["type"]):
             chain = list(goods._chain(d["items"], item["id"]))
             count += chain[-1]["holder"] == "person:" + p["id"]
     return count
@@ -226,6 +421,7 @@ def _advance(d, q, events):
         q["index"] += 1
         _record(q, f"Step {q['index']} complete ({kind})", evidence)
     if q["index"] == len(q["steps"]):
+        _pay(d, q, q.get("reward"))
         q["status"] = "completed"
         _record(q, "Quest completed")
     else:
@@ -254,6 +450,11 @@ def visible(d, actor):
     for q in d.get("quests", {}).values():
         if actor in (q["issuer"], q["assignee"]):
             entry = deepcopy(q)
+            entry.pop("pledge", None)
+            if entry.get("payout"):
+                entry["can_handoff"] = actor == q["issuer"] and claimable(d, actor, q)
+                entry["payout"].pop("ids", None)
+                entry["can_claim"] = actor == q["assignee"] and claimable(d, actor, q)
             for s in entry["steps"]:
                 s.pop("placed", None)
             result.append(entry)
@@ -286,7 +487,7 @@ def _warnings(d, q):
                 continue
             stock = sum(p["inventory"].get(key, 0) for group in ("npcs", "users")
                         for p in d[group].values())
-            stock += sum(x["type"] == key for x in d["items"].values())
+            stock += sum(x["type"] == key and not x.get("reward_for") for x in d["items"].values())
             needed = step["quantity"] - step.get("delivered", 0)
             if stock < needed:
                 yield prefix + f"{t['name']} ({key}) has {stock} in the world, needs {needed}"
@@ -305,7 +506,7 @@ def assign(d, body):
     require(isinstance(recipients, list) and recipients and
             all(isinstance(k, str) for k in recipients) and
             len(set(recipients)) == len(recipients), "Select distinct recipients")
-    staged = dict(d, quests={})
+    staged = dict(d, quests={}, items=dict(d.get("items", {})))
     batch = uid()
     for key in recipients:
         q = create(staged, "admin", dict(body, assignee=key))
@@ -314,6 +515,7 @@ def assign(d, body):
             q.update(status="active", assigned=True, history=[])
             _record(q, "Assigned by administrator")
             _advance(staged,q,[])
+    d.setdefault("items",{}).update(staged["items"])
     d.setdefault("quests",{}).update(staged["quests"])
     rows = list(staged["quests"].values())
     return rows if multiple else rows[0]

@@ -639,7 +639,7 @@ function drawRoster(){
 function render(){
   drawQuestNotice();
   $("journal").disabled=!data.user;
-  $("journal").replaceChildren(icon("quest"),"My quests"+(data.user?" · "+(data.quests||[]).filter(q=>["active","offered"].includes(q.status)).length:""));
+  $("journal").replaceChildren(icon("quest"),"My quests"+(data.user?" · "+(data.quests||[]).filter(q=>["active","offered"].includes(q.status)||q.payout?.state==="reserved").length:""));
   const s=active();
   drawSurroundings();
   drawScene(s);

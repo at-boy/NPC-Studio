@@ -119,6 +119,7 @@ def create(d, b):
             "Choose a container",
         )
         require(kind["portable"], "A fixture must be placed at a location")
+        require(not items[key].get("reward_for"), "That container is reserved for a quest")
         owners = {item["owner"] for item in _chain(items, key) if item["owner"]}
         require(
             not owners or not owner or owners == {owner},
@@ -152,6 +153,8 @@ def create(d, b):
 
 def _can_see(items, key, p):
     for depth, x in enumerate(_chain(items, key)):
+        if x.get("reward_for"):
+            return False
         if depth and not x["open"]:
             return False
         if x["owner"] != p["id"]:

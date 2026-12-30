@@ -530,9 +530,19 @@ function questBoard(body){
     <option value="all">All quests</option><option value="offered">Offered</option>
     <option value="active">All active</option><option value="assigned">Assigned</option>
     <option value="accepted">Accepted</option><option value="declined">Declined</option>
-    <option value="abandoned">Abandoned</option><option value="completed">Resolved</option>
+    <option value="abandoned">Abandoned</option><option value="completed">Resolved</option><option value="cancelled">Cancelled</option>
     </select></label><small id="quest-count" role="status"></small></div><div id="quest-cards"></div>`;
   const filter=$("#quest-filter"),cards=$("#quest-cards");
+  function resolve(q,action){
+    popup({complete:"Mark done",cancel:"Cancel quest",reward:"Edit reward"}[action],"");
+    modal.append(QuestBook.resolution(data.quest_options,q,action,b=>guard(async()=>{
+      await request(base()+"resolve",b);
+      modal.close();
+      await load(true);
+      draw(true);
+      toast("Quest updated · "+q.title);
+    })));
+  }
   function reoffer(q){
     guard(async()=>{
       if(!confirm("Assign “"+q.title+"” to "+passport(q.assignee)+" now? Current requirements will be checked and the existing history kept."))return;
@@ -550,7 +560,7 @@ function questBoard(body){
     if(!force&&(signature===previous||cards.querySelector("details[open]")||cards.contains(document.activeElement)))return;
     previous=signature;
     $("#quest-count").textContent=rows.length+" of "+data.quests.length+" quests";
-    if(rows.length)cards.replaceChildren(QuestBook.journal({...data,quests:rows},null,writable?editQuest:null,writable?reoffer:null));
+    if(rows.length)cards.replaceChildren(QuestBook.journal({...data,quests:rows},null,writable?editQuest:null,writable?reoffer:null,data.quest_resolution_enabled?resolve:null));
     else cards.innerHTML=empty("No quests match this view.");
   }
   filter.onchange=()=>draw(true);
@@ -1107,7 +1117,7 @@ function attributes(o,keys=Object.keys(flags)){
 }
 const itemList=()=>data.items||[];
 const itemType=i=>data.objects.find(o=>o.id===i.type)||{};
-const itemLabel=i=>[itemType(i).name,i.title,"#"+i.id.slice(-6)].filter(Boolean).join(" · ");
+const itemLabel=i=>[itemType(i).name,i.title,"#"+i.id.slice(-6),i.reward_for&&"Reserved for "+passport(i.reward_for)].filter(Boolean).join(" · ");
 function holderName(holder){
   const [kind,key]=holder.split(":");
   if(kind==="place")return where(key);
@@ -1165,6 +1175,7 @@ function itemEditor(){
   update();
 }
 const rhythms={
+  sleepless:["No sleep","Never gains fatigue or needs sleep. Applying this ends any current sleep or rest."],
   flexible:["Flexible","The character chooses when to sleep and when to wake."],
   morning:["Early bird","Prefers to wake early and sleep earlier in the evening."],
   evening:["Night owl","Prefers to wake later and stay up into the night."],
@@ -1174,6 +1185,7 @@ const rhythms={
 };
 function rhythmLine(n){
   const r=n.rhythm||{};
+  if(r.kind==="sleepless")return "No sleep · Never fatigued";
   return (rhythms[r.kind]||rhythms.flexible)[0]+" · "+(r.awake_hours??20)+" h awake / "+(r.sleep_hours??8)+" h sleep";
 }
 function sleepTime(at){
@@ -1262,7 +1274,11 @@ function rhythmEditor(n){
     <small>The character considers these preferences when deciding whether to sleep or wake up.</small>
   </fieldset>`,edit?"rhythm":null,n.id,"Save rhythm");
   const {kind,awake_hours,sleep_hours}=modal.querySelector("fieldset").elements;
-  function explain(){$("#pattern-note").textContent=rhythms[kind.value][1]}
+  function explain(){
+    $("#pattern-note").textContent=rhythms[kind.value][1];
+    const pair=awake_hours.closest(".cycle-pair");
+    pair.hidden=pair.nextElementSibling.hidden=kind.value==="sleepless";
+  }
   function preset(type,awake,asleep){
     kind.value=type;awake_hours.value=awake;sleep_hours.value=asleep;explain();
   }
@@ -1278,7 +1294,7 @@ function sleepRecord(h){
     ${!c.rise&&c.wake_at?`<small>Planned check · ${esc(sleepTime(c.wake_at))}</small>`:""}
   </li>`).join("");
   const cause=h.cause||(h.forced?"Exhaustion":"");
-  return `<article class="card sleep-record"><strong>${esc([h.state,cause,h.interrupted?"Interrupted":""].filter(Boolean).join(" · "))}</strong>
+  return `<article class="card sleep-record"><strong>${esc([h.state,cause,h.ended_by,h.interrupted?"Interrupted":""].filter(Boolean).join(" · "))}</strong>
     <p>${esc(where(h.location))} · Comfort ${esc(h.comfort)}</p>
     <small>${esc(sleepTime(h.start))}${h.end?" → "+esc(sleepTime(h.end)):" · In progress"}</small>
     ${h.wake_at?`<p>Original ${h.state==="sleeping"?"wake check":"rest end"} · ${esc(sleepTime(h.wake_at))}</p>`:""}
@@ -1288,7 +1304,7 @@ function sleepRecord(h){
 function showCondition(n){
   const history=(n.sleep_history||[]).slice().reverse().map(sleepRecord).join("");
   popup(n.name+" · Condition",`<div class="stack"><p>${esc(conditionLine(n))}</p>
-    <div class="inline">${(n.condition?.state||"awake")==="awake"?button("Rest","rest",n.id)+(n.rhythm?.kind==="cycle"?"":button("Sleep","sleep",n.id)):n.condition.state==="resting"?button("Finish resting","rise",n.id):""}
+    <div class="inline">${n.rhythm?.kind==="sleepless"?"No sleep required":(n.condition?.state||"awake")==="awake"?button("Rest","rest",n.id)+(n.rhythm?.kind==="cycle"?"":button("Sleep","sleep",n.id)):n.condition.state==="resting"?button("Finish resting","rise",n.id):""}
     ${n.condition?.state==="sleeping"?button("Reflect on memories","reflect",n.id):""}</div>
     <h3>Sleep history</h3><small>World time · ${esc(data.world.timezone||"UTC")}</small>${history||empty("No recorded sleep yet.")}</div>`);
 }
@@ -1459,6 +1475,7 @@ function npcEditor(n={}){
   popup(n.id?"Edit character":"New character",`
     ${!n.id?"<small>New characters begin as drafts. Approve a home under Homes to release the character for chat.</small>":""}
     ${nameField(n.name)}
+    ${!n.id?check("sleepless","Does not require sleep",false):""}
     ${field("description","Public description",n.description,"area")}
     <label>Portrait<select id="portrait">
       ${n.portrait?option(n.portrait,"Keep current portrait",n.portrait):""}
@@ -1737,6 +1754,7 @@ async function save(form){
     }
   }
   if(kind==="npcs"){
+    if(!body.id)body.sleepless=fd.has("sleepless");
     body.wakeable=fd.has("wakeable");
     body.permanent=rowsValue($("#permanent"),body).map(m=>m.permanentText).filter(Boolean);
     body.important={};body.note_sources={};

@@ -649,9 +649,9 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"quests","admin/quests","admin/reoffer","admin/providers","admin/items","admin/grant","admin/accounts","admin/rhythm","admin/daylight","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","admin/quests","admin/reoffer","admin/resolve","admin/providers","admin/items","admin/grant","admin/accounts","admin/rhythm","admin/daylight","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
-                    or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon)",suffix)
+                    or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon|claim|handoff)",suffix)
                 )
             )
         if not allowed:
@@ -947,6 +947,7 @@ async def manage(wid: str, req: Request):
         timeline=d.get("timeline", []),
         character_board=character_board(d),
         rhythm_editable=not LAB or PLAY,
+        quest_resolution_enabled=not LAB or PLAY,
         grant_enabled=not LAB or (PLAY and d["world"]["experiment"]["status"]=="running" and d["world"]["experiment"]["hours"] < d["world"]["experiment"]["duration"]),
         trial_mode=LAB,
         quests=quests.admin(d),
@@ -1021,6 +1022,8 @@ def edit_npc(d, b):
     else:
         p = character("", "/static/portraits/1.svg")
         p["status"] = "draft"
+        if b.get("sleepless") is True:
+            p["rhythm"] = dict(kind="sleepless")
     p["name"] = text(b.get("name"), 100, True)
     for k in (
         "description",
@@ -1193,6 +1196,18 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         return {}
     if section == "accounts":
         return players.administer(d, b, save)
+    if section == "resolve":
+        token = trial_time.set(w["clock_world"]) if LAB else None
+        try:
+            result = quests.administer(d, b)
+            activity.record(d, "Quest", result["title"], result["history"][-1]["text"],
+                            p=d["npcs"].get(result["assignee"]), quest=result["id"])
+            expire_replies(d)
+            save(d)
+            return result
+        finally:
+            if token is not None:
+                trial_time.reset(token)
     if section in ("quests","reoffer"):
         async with asynccontextmanager(player_clock)():
             result = quests.assign(d, b) if section=="quests" else quests.reoffer(d,b.get("id"))
@@ -1325,6 +1340,12 @@ async def edit(wid: str, section: str, b: dict, req: Request):
             )
             require(not obj.get("unique") or result["unique"], "Unique identity is permanent",409)
             result["id"] = key
+            if result["unique"] or not result["portable"]:
+                promised = any(q["status"] in ("offered", "active")
+                               and (q.get("reward") or {}).get("type") == key
+                               for q in d.get("quests", {}).values())
+                require(not promised and not any(i.get("reward_for") for i in owned),
+                        "This item must remain portable and non-unique for quest rewards", 409)
             obj.update(result)
         else:
             quest_links.add_object(d, result, b)
@@ -1412,17 +1433,17 @@ async def propose_quest(wid: str, b: dict):
     u = player(d, b)
     result = quests.create(d, u["id"], b)
     save(d)
-    return result
+    return next(q for q in quests.visible(d, u["id"]) if q["id"] == result["id"])
 
 
 @app.post(W + "/quests/{qid}/{action}", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def quest_response(wid: str, qid: str, action: str, b: dict):
     d = get(wid)
     u = player(d,b)
-    result = quests.respond(d, u["id"], qid, action)
+    quests.respond(d, u["id"], qid, action)
     expire_replies(d)
     save(d)
-    return result
+    return next(q for q in quests.visible(d,u["id"]) if q["id"] == qid)
 
 
 @app.post(W + "/visit", dependencies=[Depends(signed_player), Depends(player_clock)])
@@ -1783,7 +1804,9 @@ async def generate(wid, sid):
                 p.pop("observation", None)
                 sleep.contact(d["world"], p, [*s["players"], *s["active"]])
                 try:
-                    if op == "quest":
+                    if op == "reward":
+                        quests.claim(d, key, target)
+                    elif op == "quest":
                         quests.respond(d,key,*target)
                     elif op == "quest_offer":
                         q = quest_links.offer(d,p,target,choice)
@@ -1876,7 +1899,7 @@ async def generate(wid, sid):
                 )[-3:]
                 draft = (
                     activity.narration_draft(d, s, p, before)
-                    if (s.get("ambient") or s.get("reply_to")) and op not in ("quest","quest_offer") and "document" not in facts
+                    if (s.get("ambient") or s.get("reply_to")) and op not in ("quest","quest_offer","reward") and "document" not in facts
                     else None
                 )
                 pending_memory.append((p, row, facts, audience, draft))

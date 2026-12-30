@@ -99,6 +99,10 @@ def protect(d, revised):
     w = d["world"]
     previous = {l["id"]: l for l in w["locations"]}
     fresh = {l["id"]: l for l in revised}
+    for q in d.get("quests", {}).values():
+        via = (q.get("reward") or {}).get("via", "")
+        if q["status"] in ("active", "offered") and via.startswith("place:") and via[6:]:
+            require(via[6:] in fresh, "Change the quest reward location first", 409)
     for key, l in previous.items():
         if l.get("home_owner"):
             require(key in fresh, "A released home cannot be removed", 409)
@@ -216,7 +220,9 @@ def options(d, p, s, ids, world):
         home="assigned" if p.get("home") else "private quarters",
         aboard=sleep.aboard(w, p),
     )
-    if state == "resting":
+    if p["physical"]["rhythm"]["kind"] == "sleepless":
+        p["physical"]["requires_sleep"] = False
+    elif state == "resting":
         add("Finish resting", "rise")
     else:
         add("Rest here for a while", "rest")
@@ -351,7 +357,8 @@ def apply(d, p, s, op, target, choice):
         if body["op"] in ("write", "append"):
             body["text"] = choice.get("writing", "")
         result = journal(d, p, body)
-        if result.get("comfort") and p["condition"]["state"] == "awake":
+        if (result.get("comfort") and p["condition"]["state"] == "awake"
+                and sleep.profile(p)["kind"] != "sleepless"):
             sleep.begin(w, p, "rest", result["comfort"])
         content = (
             result.get("message", "")

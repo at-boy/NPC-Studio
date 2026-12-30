@@ -21,6 +21,10 @@ def options(d, actor=None):
     else:
         instances = d["items"].values()
     return dict(
+        reward_types=quests.owned_rewards(d,actor) if actor else [dict(id=o["id"], name=o["name"]) for o in w["objects"]
+                                         if o.get("portable",True) and not o.get("unique")],
+        keepers=[] if actor else [dict(id=n["id"],name=n["name"]) for n in d["npcs"].values()
+                                  if n.get("status","released")=="released"],
         people=[dict(id=p["id"], name=p["name"], kind="npc" if p["id"] in d["npcs"] else "player") for p in people],
         places=[dict(id="", name="Town Square" if w.get("experiment") else w["name"])]
         + [dict(id=l["id"], name=l["name"]) for l in places],
@@ -136,6 +140,17 @@ def offer(d, p, target, choice):
         steps = json.loads(choice.get("writing",""))
     except (ValueError, RecursionError):
         require(False,"Quest needs a list of concrete steps")
+    reward = None
+    if isinstance(steps, dict):
+        reward = steps.get("reward")
+        steps = steps.get("steps")
+        if reward is not None:
+            require(isinstance(reward, dict) and set(reward) <= {"type", "quantity"}, "Invalid reward")
+            name = text(reward.get("type"), 200, True).casefold()
+            matches = [o["id"] for o in quests.owned_rewards(d,p)
+                       if name in (o["id"],o["name"].casefold())]
+            require(len(matches)==1, "Choose an available personal reward")
+            reward["type"] = matches[0]
     require(isinstance(steps,list) and all(isinstance(s,dict) for s in steps))
     opts = options(d,p)
     for s in steps:
@@ -148,7 +163,7 @@ def offer(d, p, target, choice):
             require(len(matches)==1, "Unknown or ambiguous quest reference")
             s[field] = matches[0]
     title = (choice.get("speech") or choice.get("goal") or "Request from "+p["name"])[:90]
-    return quests.create(d,p["id"],dict(title=title,assignee=target,steps=steps))
+    return quests.create(d,p["id"],dict(title=title,assignee=target,steps=steps,reward=reward))
 
 
 def add_choices(d, p, world, ids, session):
@@ -162,6 +177,27 @@ def add_choices(d, p, world, ids, session):
             label += " ·"
         menu[label] = (op, value)
 
+    reservations = []
+    held = [q for q in d.get("quests", {}).values()
+            if q.get("payout", {}).get("state") == "reserved"
+            and (q["payout"]["via"] == "person:" + actor or actor == q["assignee"])]
+    offset = p.get("quest_cursor", 0) % max(1, len(held))
+    for q in (held[offset:] + held[:offset])[:8]:
+        payout = q["payout"]
+        keeper = payout["via"] == "person:" + actor
+        if p.get("private"):
+            parties = {q["assignee"], payout["via"].removeprefix("person:")} if payout["via"].startswith("person:") else {actor}
+            alone = session.get("ambient") and audience(d,session) == {actor}
+            if not alone and (session.get("public") or set(ids) != parties):
+                continue
+        recipient = person(d, q["assignee"])["name"]
+        label = quests.reward_label(payout)
+        if quests.claimable(d, actor, q):
+            action = "Hand reward to " + recipient if keeper else "Collect reward"
+            add(action + " · " + label, "reward", q["id"])
+        reservations.append(dict(reward=label, reserved_for=recipient, custodian=keeper))
+    if reservations:
+        physical["reserved_rewards"] = reservations[:8]
     records = quests.visible(d,actor)
     visible = goods.visible(d,p) if records else []
     seen = {v["id"] for v in visible}
@@ -178,6 +214,9 @@ def add_choices(d, p, world, ids, session):
         own = q["assignee"] == actor
         entry = dict(title=q["title"], status=q["status"], role="assignee" if own else "issuer",
                      progress=[q["index"],len(q["steps"])])
+        if q.get("reward") or q.get("payout"):
+            entry["reward"] = quests.reward_label(q.get("payout") or q["reward"])
+            entry["payment"] = q.get("payout", {}).get("state", "unpaid")
         if q["status"] in ("offered","active"):
             if q["status"]=="active":
                 entry["next"] = describe(d,q["steps"][q["index"]],seen)
@@ -217,7 +256,8 @@ def add_choices(d, p, world, ids, session):
             for i in targets:
                 add("Offer quest to "+person(d,i)["name"],"quest_offer",i)
             physical["quest_choices"] = {
-                k:[x["name"] for x in v if len(x["name"])<=60][:18] for k,v in options(d,p).items()}
+                k:[(dict(name=x["name"], available=x["count"]) if k=="reward_types" else x["name"])
+                   for x in v if len(x["name"])<=60][:18] for k,v in options(d,p).items() if v}
 
 
 def waiting(d, session, actor):

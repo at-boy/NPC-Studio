@@ -19,7 +19,7 @@ def profile(p):
     raw = p.get("rhythm", {})
     require(isinstance(raw, dict), "Invalid sleep profile")
     kind = raw.get("kind", "flexible")
-    require(kind in ("flexible", "morning", "evening", "daylight", "nocturnal", "cycle"),
+    require(kind in ("flexible", "morning", "evening", "daylight", "nocturnal", "cycle", "sleepless"),
             "Unknown sleep profile")
 
     def span(field, default, limit):
@@ -57,7 +57,8 @@ def _cycle_fatigue(p, stamp):
 
 def can_sleep(w, p):
     """Offer voluntary sleep only outside an enforced active interval."""
-    return profile(p)["kind"] != "cycle" or roads.world_now(w) >= _cycle_end(p)
+    kind = profile(p)["kind"]
+    return kind != "sleepless" and (kind != "cycle" or roads.world_now(w) >= _cycle_end(p))
 
 
 def can_rise(w, p):
@@ -79,6 +80,13 @@ def reconfigure(w, p, previously_allowed):
     c = p["condition"]
     stamp = roads.world_now(w)
     rhythm = profile(p)
+    if rhythm["kind"] == "sleepless":
+        if c["state"] != "awake":
+            _recover(p, stamp, True)
+            p["sleep_history"][-1]["ended_by"] = "Administrator selected no sleep"
+        c.update(fatigue=0, updated=stamp.isoformat(), awake_since=stamp.isoformat())
+        p["reflect_due"] = False
+        return c
     if c["state"] != "sleeping":
         if rhythm["kind"] == "cycle":
             c["fatigue"] = _cycle_fatigue(p, stamp)
@@ -290,6 +298,11 @@ def advance(w, p, *, exact=False):
     c = p["condition"]
     stamp = roads.world_now(w)
     prev = datetime.fromisoformat(c["updated"])
+    if profile(p)["kind"] == "sleepless":
+        if c["state"] != "awake" or c["fatigue"] or exact:
+            reconfigure(w, p, False)
+            return True
+        return False
     model = w.get("model_waking")
     if stamp < prev:
         return False
@@ -357,6 +370,7 @@ def advance(w, p, *, exact=False):
 
 
 def begin(w, p, mode, comfort=0, hours=None, reason=""):
+    require(profile(p)["kind"] != "sleepless", "This character does not sleep or rest", 409)
     require(mode in ("sleep", "rest", "rise"), "Unknown rest action")
     require(type(comfort) in (float, int) and 0 <= comfort <= 100, "Invalid comfort")
     advance(w, p, exact=True)

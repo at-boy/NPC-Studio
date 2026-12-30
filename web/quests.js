@@ -21,12 +21,71 @@ const QuestBook=(()=>{
   }
   function statusLabel(q){
     if(q.status==="active"&&q.assigned)return "Assigned";
-    return {active:"Accepted",offered:"Offered",declined:"Declined",abandoned:"Abandoned",completed:"Resolved"}[q.status]||"Unknown";
+    return {active:"Accepted",offered:"Offered",declined:"Declined",abandoned:"Abandoned",completed:"Resolved",cancelled:"Cancelled"}[q.status]||"Unknown";
   }
   function canReoffer(q,people){
     return q.status==="offered"&&q.issuer==="admin"&&people.some(p=>p.id===q.assignee&&p.kind==="npc");
   }
-  function journal(data,respond,reuse,reoffer){
+  function rewardLabel(r){
+    return r?r.quantity+" × "+r.name+" · "+r.source:"No reward";
+  }
+  function rewardEditor(parent,o,initial,personal=false){
+    const group=node("fieldset","","quest-recipients");
+    group.append(node("legend","Reward per recipient"));
+    const type=node("select"),qty=node("input"),via=node("select");
+    type.append(new Option("No reward",""));
+    for(const t of o.reward_types)type.append(new Option(t.name+(personal?" · "+t.count+" available":""),t.id));
+    qty.type="number";qty.min=1;qty.max=1000;qty.value=initial?.quantity??1;
+    via.append(new Option("System · deliver directly","system"));
+    for(const l of o.places)via.append(new Option("Collect at "+l.name,"place:"+l.id));
+    for(const n of o.keepers)via.append(new Option("Hand over by "+n.name,"person:"+n.id));
+    for(const [text,input] of [["Item type",type],["Quantity",qty],["Delivery",via]]){
+      const label=node("label",text);label.append(input);group.append(label);
+    }
+    const note=node("small");
+    group.append(note);parent.append(group);
+    if(initial){type.value=initial.type;via.value=initial.via}
+    function update(){
+      qty.parentNode.hidden=!type.value;
+      via.parentNode.hidden=personal||!type.value;
+      if(personal){
+        qty.max=Math.min(1000,o.reward_types.find(t=>t.id===type.value)?.count||1);
+        note.textContent="Your items are reserved now. Meet the recipient and hand them over in My quests after completion. Declining or abandoning returns them.";
+        return;
+      }
+      note.textContent=!type.value?"Rewards use portable, non-unique item types.":
+        via.value==="system"?"Created in the recipient’s inventory.":
+        via.value.startsWith("place:")?"Reserved for collection here through My quests.":
+        "Reserved in this NPC’s inventory until they choose to hand it over.";
+    }
+    type.onchange=via.onchange=update;update();
+    return ()=>type.value?{type:type.value,quantity:Number(qty.value),...(personal?{}:{via:via.value})}:null;
+  }
+  function resolution(o,q,action,submit){
+    const box=node("div","","questbook");
+    box.append(node("h3",q.title),node("p",name(o.people,q.assignee)+" · "+q.index+" / "+q.steps.length+" steps verified"));
+    const editing=action==="reward",payment=node("select");
+    if(!editing){
+      payment.append(new Option("Give no reward","none"));
+      if(q.reward&&!q.reward.released)payment.append(new Option("Give original · "+rewardLabel(q.reward),"original"));
+      payment.append(new Option("Give another reward","replacement"));
+      payment.value=action==="complete"&&q.reward&&!q.reward.released?"original":"none";
+      const label=node("label","Payment");label.append(payment);box.append(label);
+    }
+    const area=node("div");box.append(area);
+    if(editing&&q.reward?.personal)box.append(node("p","Saving returns the pledged items to the giver."));
+    const read=rewardEditor(area,o,editing&&!q.reward?.personal?q.reward:null);
+    payment.onchange=()=>area.hidden=!editing&&payment.value!=="replacement";
+    payment.onchange();
+    const save=button(editing?"Save reward":action==="complete"?"Confirm completion":"Confirm cancellation",()=>{
+      submit({id:q.id,expected:q.status,history_length:q.history.length,action,
+              payment:payment.value,reward:area.hidden?null:read()});
+    });
+    save.className="primary";
+    if(!editing)box.append(node("p","This closes the quest permanently and preserves its step history."));
+    box.append(save);return box;
+  }
+  function journal(data,respond,reuse,reoffer,resolve){
     const root=node("div","","questbook");
     if(!data.quests.length)root.append(node("p","No quests yet. Offer the first one."));
     for(const q of [...data.quests].reverse()){
@@ -37,6 +96,16 @@ const QuestBook=(()=>{
       header.append(node("small",(q.issuer==="admin"?"Administrator":name(o.people,q.issuer))+" → "+name(o.people,q.assignee)),
         node("strong",statusLabel(q),"quest-badge quest-"+q.status));
       card.append(header,node("h3",q.title),node("small",q.index+" / "+q.steps.length+" steps complete"));
+      if(q.reward){
+        const heading=q.reward.released?"Returned to giver":q.reward.personal&&!q.payout?"Reserved with giver":"Planned reward";
+        card.append(node("p",heading+" · "+rewardLabel(q.reward)));
+      }
+      if(q.override)card.append(node("p","Administrator "+(q.status==="completed"?"marked done":"cancelled")+(q.payout?"":" · No reward given")));
+      if(q.payout){
+        const r=q.payout;
+        const state=r.state==="delivered"?"Delivered":r.via.startsWith("place:")?"Awaiting collection":"Awaiting handoff";
+        card.append(node("p",state+" · "+rewardLabel(r),"quest-next"));
+      }
       for(const alert of q.alerts||[])card.append(node("p","⚠ "+alert,"quest-warning"));
       const list=node("ol");
       q.steps.forEach((s,i)=>{
@@ -51,7 +120,13 @@ const QuestBook=(()=>{
       card.append(list,history);
       if(reoffer&&canReoffer(q,o.people))card.append(button("Reoffer",()=>reoffer(q)));
       if(reuse)card.append(button("Reuse quest",()=>reuse(q)));
+      if(resolve&&["active","offered","abandoned","declined"].includes(q.status)){
+        if(["active","offered"].includes(q.status))card.append(button("Edit reward",()=>resolve(q,"reward")));
+        card.append(button("Mark done",()=>resolve(q,"complete")),button("Cancel quest",()=>resolve(q,"cancel")));
+      }
+      if(respond&&q.can_handoff)card.append(button("Hand over reward",()=>respond(q.id,"handoff")));
       if(respond&&q.assignee===data.user.id){
+        if(q.can_claim)card.append(button("Collect reward",()=>respond(q.id,"claim")));
         for(const a of q.status==="offered"?["Accept","Decline"]:q.status==="active"?["Abandon"]:[])
           card.append(button(a,()=>respond(q.id,a.toLowerCase())));
       }
@@ -99,6 +174,7 @@ const QuestBook=(()=>{
       recipients=()=>({assignees:boxes.filter(b=>b.checked).map(b=>b.value)});
     }else{
       const assignee=field(box,"Offer to",o.people);
+      if(o.people.length>1)assignee.value=o.people[1].id;
       recipients=()=>({assignee:assignee.value});
     }
     function append(initial={}){
@@ -127,13 +203,14 @@ const QuestBook=(()=>{
       kind.onchange();
       initial={};
     }
+    const reward=o.reward_types&&(admin||o.reward_types.length)?rewardEditor(box,o,sourceQuest?.reward?.personal?null:sourceQuest?.reward,!admin):null;
     const save=button(admin?"Create quest":"Offer quest",()=>submit({
-      title:title.value.trim(),...recipients(),steps:[...steps.children].map(r=>r.valueOfStep())}));
+      title:title.value.trim(),...(reward?{reward:reward()}:{}),...recipients(),steps:[...steps.children].map(r=>r.valueOfStep())}));
     if(admin)save.className="primary";
     box.append(steps,button("+ Add step",()=>append()),save);
     if(sourceQuest)sourceQuest.steps.forEach(append);
     else append();
     return box;
   }
-  return {journal,editor,stepLabel,statusLabel,canReoffer};
+  return {journal,editor,resolution,stepLabel,statusLabel,canReoffer};
 })();
