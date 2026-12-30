@@ -1170,7 +1170,7 @@ const rhythms={
   evening:["Night owl","Prefers to wake later and stay up into the night."],
   daylight:["Daylight only","Can be awake from sunrise until sunset. Darkness forces sleep."],
   nocturnal:["Nocturnal","Can be awake from sunset until sunrise, including dusk and dawn. Daylight forces sleep."],
-  cycle:["Extended cycle","The character stays awake until the active interval ends or exhaustion forces sleep. After the minimum sleep interval, they decide whether to wake up."]
+  cycle:["Extended cycle","The active interval starts when applied to an awake character. Short rests count as active time. At the limit the body requires sleep. After the minimum sleep time, the character decides whether to wake."]
 };
 function rhythmLine(n){
   const r=n.rhythm||{};
@@ -1182,7 +1182,7 @@ function sleepTime(at){
 }
 function conditionLine(n){
   const c=n.condition||{};
-  const next=c.wake_at?(c.state==="resting"?"Rest ends ":"Next wake check ")+sleepTime(c.wake_at):"";
+  const next=c.wake_at?(c.state==="resting"?"Rest ends ":"Next wake check ")+sleepTime(c.next_allowed_check||c.wake_at):"";
   return [c.state||"awake",Math.round(c.fatigue||0)+"% fatigue",next,c.wake_reason].filter(Boolean).join(" · ");
 }
 function phaseLabel(sky){
@@ -1275,7 +1275,7 @@ function sleepRecord(h){
   const checks=(h.wake_checks||[]).map(c=>`<li>
     <small>${esc(sleepTime(c.at))}</small> · <strong>${c.rise?"Chose to wake":"Chose to keep sleeping"}</strong>
     ${c.reason?`<p>${esc(c.reason)}</p>`:""}
-    ${!c.rise&&c.wake_at?`<small>Next wake check · ${esc(sleepTime(c.wake_at))}</small>`:""}
+    ${!c.rise&&c.wake_at?`<small>Planned check · ${esc(sleepTime(c.wake_at))}</small>`:""}
   </li>`).join("");
   const cause=h.cause||(h.forced?"Exhaustion":"");
   return `<article class="card sleep-record"><strong>${esc([h.state,cause,h.interrupted?"Interrupted":""].filter(Boolean).join(" · "))}</strong>
@@ -1288,7 +1288,7 @@ function sleepRecord(h){
 function showCondition(n){
   const history=(n.sleep_history||[]).slice().reverse().map(sleepRecord).join("");
   popup(n.name+" · Condition",`<div class="stack"><p>${esc(conditionLine(n))}</p>
-    <div class="inline">${(n.condition?.state||"awake")==="awake"?button("Rest","rest",n.id)+button("Sleep","sleep",n.id):n.condition.state==="resting"?button("Finish resting","rise",n.id):""}
+    <div class="inline">${(n.condition?.state||"awake")==="awake"?button("Rest","rest",n.id)+(n.rhythm?.kind==="cycle"?"":button("Sleep","sleep",n.id)):n.condition.state==="resting"?button("Finish resting","rise",n.id):""}
     ${n.condition?.state==="sleeping"?button("Reflect on memories","reflect",n.id):""}</div>
     <h3>Sleep history</h3><small>World time · ${esc(data.world.timezone||"UTC")}</small>${history||empty("No recorded sleep yet.")}</div>`);
 }
