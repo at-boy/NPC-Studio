@@ -666,6 +666,7 @@ function characterBoard(body){
       <div class="current-activity"><strong></strong><span></span><small></small></div>
       <div class="resident-plan" hidden><strong>Current plan</strong><p></p></div>
       <button type="button" class="rhythm-button" data-cmd="rhythm" data-id="${esc(n.id)}"><strong>Rhythm</strong><span></span></button>
+      <button type="button" class="rhythm-button work-button" data-cmd="workplaces" data-id="${esc(n.id)}"><strong>Workplaces</strong><span></span></button>
       ${characterLinks(n)}
       <div class="inline">${button("Quests","actorQuests",n.id)}${button("Action history","actorHistory",n.id)}</div>
       <div class="inline">${button("Edit character","npc",n.id)}${homeButton(n)}${n.status==="draft"?"":button("Move","move",n.id)+button("Condition","condition",n.id)}</div>
@@ -707,11 +708,13 @@ function characterBoard(body){
       const plan=card.querySelector(".resident-plan");
       plan.hidden=!r.plan;
       plan.querySelector("p").textContent=r.plan||"";
+      card.querySelector(".work-button span").textContent=r.work?
+        [r.work.location,r.work.start+"–"+r.work.end,r.work.status].join(" · "):"No shifts";
       const journal=r.quests||{
         total:characterQuests(data.quests,n.id,"all","all").length,
         active:characterQuests(data.quests,n.id,"assignee","active").length
       };
-      card.querySelector('[data-cmd="actorQuests"]').textContent="Quests · "+journal.active+" active · "+journal.total+" total";
+      card.querySelector('[data-cmd="actorQuests"]').textContent="Quests · "+journal.active+" active assigned · "+journal.total+" total";
       card.querySelector(".vitals").textContent=n.status==="draft"?"Approve a home to release this character.":conditionLine(r);
       card.querySelectorAll(".character-links button").forEach((btn,j)=>{
         const label=["Appointments","Memories","Relationships","Inventory"][j];
@@ -1346,6 +1349,36 @@ function daylightEditor(){
   box.oninput=draw;
   draw();
 }
+const workDays=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+function workplaceEditor(n){
+  const edit=data.grant_enabled;
+  const sites=data.world.locations.filter(l=>!ancestry(data.world.locations,l.id).some(a=>a.home_owner));
+  popup(n.name+" · Workplaces",`<fieldset class="stack" ${edit?"":"disabled"}>
+    <p>Use local time in ${esc(data.world.timezone)}. Select the days each shift starts. An earlier end time means the following day.</p>
+    <p>Characters decide when to commute. Required shifts restrict leaving once present, except during breaks or permitted work travel. Sleep and appointments still apply.</p>
+    <p>Visitors see posted hours, breaks and facilities. Duties are private.</p>
+    <div id="work-shifts" class="stack"></div><button type="button">Add shift</button>
+    </fieldset>`,edit?"workplaces":null,n.id,"Save shifts");
+  repeatRows($("#work-shifts"),r=>`
+    ${locationSelect(sites,r.location,"","location","Workplace")}
+    <div class="inline">${workDays.map((day,i)=>check(day,day,!r.days||r.days.includes(i))).join("")}</div>
+    <div class="grid">${field("start","Start",r.start??"09:00","time","required")}${field("end","End",r.end??"17:00","time","required")}
+    ${field("break_start","Break starts",r.break_start,"time")}${field("break_end","Break ends",r.break_end,"time")}</div>
+    ${check("required","Required shift",r.required??true)}
+    ${check("travel","Allow travel during work",r.travel)}
+    ${field("duties","Duties",r.duties,"area","maxlength=400")}
+    ${field("facilities","Public facilities",r.facilities,"area","maxlength=200")}
+  `,n.workplaces);
+}
+function workPayload(id){
+  const workplaces=rowsValue($("#work-shifts"),{}).map(row=>{
+    row.days=workDays.flatMap((day,i)=>row[day]?[i]:[]);
+    for(const day of workDays)delete row[day];
+    return row;
+  });
+  return {id,previous:npcById(id).workplaces||[],workplaces};
+}
+
 function rhythmEditor(n){
   const r=n.rhythm||{},edit=data.rhythm_editable;
   popup(n.name+" · Sleep rhythm",`<fieldset class="stack cycle-editor" ${edit?"":"disabled"}>
@@ -1618,7 +1651,7 @@ function npcEditor(n={}){
   };
 }
 async function command(cmd,id){
-  if(tab==="Characters"&&["actorQuests","appointments","memories","relationships","npc","home","move","condition","rhythm","daylight"].includes(cmd)){
+  if(tab==="Characters"&&["actorQuests","appointments","memories","relationships","npc","home","move","condition","rhythm","workplaces","daylight"].includes(cmd)){
     data=await request(base()+"state");
     if(id&&!npcById(id))return load();
   }
@@ -1651,6 +1684,7 @@ async function command(cmd,id){
       await request(base()+"reject",{id});
       modal.close();
       return load();
+    case "workplaces":return workplaceEditor(npcById(id));
     case "rhythm":return rhythmEditor(npcById(id));
     case "daylight":return daylightEditor();
     case "condition":return showCondition(npcById(id));
@@ -1794,6 +1828,7 @@ async function save(form){
       throw Error("The world changed while you were editing. Copy your changes and refresh.");
     }
   }
+  if(kind==="workplaces")body=workPayload(body.id);
   if(kind==="rhythm"){
     body.awake_hours=Number(body.awake_hours);
     body.sleep_hours=Number(body.sleep_hours);
