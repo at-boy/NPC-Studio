@@ -325,3 +325,9 @@ Use `python3 prepare_bellwater.py --archive ORIGINAL_SEED NEW_SEED` to prepare a
 Open **Map** or **/admin#map**. Filter by character, player, vehicle, object, supply, name or location. Select a subject under **Follow** or tap a position to inspect its trail. Select a ship or wagon to inspect current passengers, nested cargo and journey times. A gold marker indicates progress based on world time along a schematic route. Times in the history filters use the world's local clock. The current positions stay live while viewing earlier records.
 
 The admin-only history begins with a baseline on upgrade. Earlier successful NPC changes of location come from the activity timeline, and earlier vehicle journeys come from saved departures and arrivals. Historical ownership, occupancy and other missing observations are left unknown. New moves include nested possessions and their carriers, embarkation, departure, arrival, disembarkation, and transfers within a location. Supplies without individual IDs are tracked by type and quantity per holder. World state and movement pages commit together. The public watch and player APIs do not expose this ledger.
+
+### Replaying movement
+
+Use **Add to selection** repeatedly to follow a mix of characters, vehicles and specific objects. Tap a numbered chip to remove it. Select a city on the world map to open its buildings, homes and docked vehicles. **All locations** returns to the world view.
+
+Choose **From** and **Through** in world time. Use **Play**, **Pause** or the time slider to inspect positions and journeys. **Return to live** keeps the selection. Replay is local to the administrator’s browser and never changes the running world. Before full tracking began, the map combines earlier NPC positions with recorded vehicle journeys and the current layout of buildings. Missing object and player positions stay unavailable.

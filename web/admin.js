@@ -704,7 +704,7 @@ function render(){
       body.insertAdjacentHTML("afterbegin",`<article class="card row"><div><small>Suggested by ${esc(n.name)}</small><h3>${esc(o.name)}</h3></div>${button("Review suggestion","suggestion",n.id)}</article>`);
     }
   }else if(tab==="Map"){
-    Atlas.mount(body,since=>request(base()+"movements?since="+since));
+    Atlas.mount(body,since=>request(base()+"movements?since="+since),data.world.experiment?.start);
   }else if(tab==="Activity"){
     activity(body);
   }else if(tab==="Chats"){

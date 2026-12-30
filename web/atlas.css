@@ -20,3 +20,12 @@
 .atlas-stops span{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:4px 10px;font-size:13px;overflow-wrap:anywhere}
 .atlas-pin strong,.atlas-pin small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 #map-sailing:empty{display:none}
+.atlas-play{background:#fffcf6;border:1px solid var(--line);border-radius:14px;display:grid;gap:12px;padding:14px;min-width:0}
+.atlas-period{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr));gap:10px;min-width:0}
+.atlas-period input{min-width:0}
+#map-seek{margin:0;padding:0;accent-color:var(--red)}
+#map-cursor{font-variant-numeric:tabular-nums;font-weight:600}
+#map-chips:empty{display:none}
+#map-chips button:not(:last-child){border-radius:22px;color:#234661;background:#ebf1f3;border-color:#aec6ce;overflow-wrap:anywhere}
+#map-title,#map-coverage{overflow-wrap:anywhere}
+#map-chart .atlas-pin{max-width:var(--atlas-width,155px)}
