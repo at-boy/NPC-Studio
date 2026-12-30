@@ -454,6 +454,7 @@ def visible(d, actor):
             if entry.get("payout"):
                 entry["can_handoff"] = actor == q["issuer"] and claimable(d, actor, q)
                 entry["payout"].pop("ids", None)
+                entry["payout"].pop("opportunities", None)
                 entry["can_claim"] = actor == q["assignee"] and claimable(d, actor, q)
             for s in entry["steps"]:
                 s.pop("placed", None)

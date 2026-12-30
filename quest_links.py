@@ -166,6 +166,80 @@ def offer(d, p, target, choice):
     return quests.create(d,p["id"],dict(title=title,assignee=target,steps=steps,reward=reward))
 
 
+def record_reward_opportunities(d, menu, selected, problem):
+    """Count only reward options actually shown on a committed NPC turn."""
+    op, target = selected
+    gift_type = None
+    if op == "item" and not problem:
+        if target["op"] == "give_stack":
+            gift_type = target["id"]
+        elif target["op"] == "give":
+            gift_type = d["items"][target["id"]]["type"]
+    for action, key in menu.values():
+        if action != "reward":
+            continue
+        q = d["quests"][key]
+        payout = q["payout"]
+        if payout["state"] != "reserved":
+            continue
+        stats = payout.setdefault("opportunities", {})
+        if op == "reward" and target == key:
+            outcome = "failed"
+        elif gift_type == payout["type"] and target["target"] == q["assignee"]:
+            outcome = "ordinary_gifts"
+        else:
+            outcome = "skipped"
+        stats[outcome] = stats.get(outcome, 0) + 1
+
+
+def _reward_choices(d, p, ids, session, add):
+    """Offer ready actions first. Reveal no remote whereabouts or third-party quest details."""
+    actor = p["id"]
+    held = []
+    for q in d.get("quests", {}).values():
+        payout = q.get("payout")
+        if not payout or payout["state"] != "reserved":
+            continue
+        parties = {q["assignee"]}
+        if payout["via"].startswith("person:"):
+            parties.add(payout["via"][7:])
+        if actor not in parties:
+            continue
+        if p.get("private"):
+            alone = session.get("ambient") and audience(d, session) == {actor}
+            if not alone and (session.get("public") or set(ids) != parties):
+                continue
+        held.append((quests.claimable(d, actor, q), q))
+
+    # Rotate ties so a large journal cannot permanently obscure a ready handoff.
+    offset = p.get("quest_cursor", 0) % max(1, len(held))
+    rows = sorted(held[offset:] + held[:offset], key=lambda pair: not pair[0])
+    reservations = []
+    for ready, q in rows[:8]:
+        payout = q["payout"]
+        keeper = payout["via"] == "person:" + actor
+        recipient = person(d, q["assignee"])["name"]
+        label = f"{payout['quantity']} × {payout['name']}"
+        if keeper:
+            status = ("You owe this reward. The recipient is here and eligible."
+                      if ready else "You owe this reward. Handoff requires meeting the available recipient.")
+        elif payout["via"].startswith("place:"):
+            status = ("Your reward is ready to collect here."
+                      if ready else "Your reward awaits collection at " + payout["source"] + ".")
+        else:
+            status = "Only " + payout["source"] + " can hand you this reward when you meet."
+        entry = dict(reward=label, reserved_for=recipient, custodian=keeper,
+                     status=status, action_now=None)
+        if ready:
+            action = "Hand reward to " + recipient if keeper else "Collect reward"
+            entry["action_now"] = add(action + " · " + label, "reward", q["id"])
+        # These counts belong to the actor who was offered the choice, never the counterparty.
+        if (keeper or payout["via"].startswith("place:")) and payout.get("opportunities"):
+            entry["previous_opportunities"] = dict(payout["opportunities"])
+        reservations.append(entry)
+    return reservations
+
+
 def add_choices(d, p, world, ids, session):
     actor = p["id"]
     menu = world["options"]
@@ -176,28 +250,11 @@ def add_choices(d, p, world, ids, session):
         while label in menu:
             label += " ·"
         menu[label] = (op, value)
+        return label
 
-    reservations = []
-    held = [q for q in d.get("quests", {}).values()
-            if q.get("payout", {}).get("state") == "reserved"
-            and (q["payout"]["via"] == "person:" + actor or actor == q["assignee"])]
-    offset = p.get("quest_cursor", 0) % max(1, len(held))
-    for q in (held[offset:] + held[:offset])[:8]:
-        payout = q["payout"]
-        keeper = payout["via"] == "person:" + actor
-        if p.get("private"):
-            parties = {q["assignee"], payout["via"].removeprefix("person:")} if payout["via"].startswith("person:") else {actor}
-            alone = session.get("ambient") and audience(d,session) == {actor}
-            if not alone and (session.get("public") or set(ids) != parties):
-                continue
-        recipient = person(d, q["assignee"])["name"]
-        label = quests.reward_label(payout)
-        if quests.claimable(d, actor, q):
-            action = "Hand reward to " + recipient if keeper else "Collect reward"
-            add(action + " · " + label, "reward", q["id"])
-        reservations.append(dict(reward=label, reserved_for=recipient, custodian=keeper))
+    reservations = _reward_choices(d, p, ids, session, add)
     if reservations:
-        physical["reserved_rewards"] = reservations[:8]
+        physical["reserved_rewards"] = reservations
     records = quests.visible(d,actor)
     visible = goods.visible(d,p) if records else []
     seen = {v["id"] for v in visible}

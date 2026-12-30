@@ -1820,6 +1820,7 @@ async def generate(wid, sid):
                     p["observation"] = dict(
                         text=str(error.detail), group=[*s["players"], *s["active"]]
                     )
+                quest_links.record_reward_opportunities(d, inputs_menu[key], choice["selected"], problem)
                 if op == "private":
                     s["public"] = False
                     s.pop("witnesses", None)
