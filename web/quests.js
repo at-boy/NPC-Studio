@@ -10,7 +10,15 @@ const QuestBook=(()=>{
   function stepLabel(s,o){
     const who=name(o.people,s.target);
     const item=(s.quantity||1)+" × "+name(o.items,s.item);
+    const topic=s.topic||o.facts?.find(f=>f.id===s.fact)?.topic||"the requested information";
     switch(s.kind){
+      case "investigate":return "Investigate "+topic;
+      case "confirm":return "Confirm "+topic+" independently";
+      case "learn":return "Learn about "+topic;
+      case "report":return "Report to "+who+" about "+topic;
+      case "inform":return "Inform "+who+" about "+topic;
+      case "introduce":return "Introduce "+who+" to "+name(o.people,s.other);
+      case "recruit":return "Recruit for "+(s.topic||o.commissions?.find(c=>c.id===s.commission)?.title||"the commission");
       case "obtain":return "Obtain "+item;
       case "meet":return "Meet "+who;
       case "visit":return "Visit "+name(o.places,s.target);
@@ -90,12 +98,15 @@ const QuestBook=(()=>{
     if(!data.quests.length)root.append(node("p","No quests yet. Offer the first one."));
     for(const q of [...data.quests].reverse()){
       const refs=Object.entries(q.names||{}).map(([id,name])=>({id,name}));
-      const o={...data.quest_options,people:[...data.quest_options.people,...refs],items:[...data.quest_options.items,...refs]};
+      const o={...data.quest_options,...data.phase18,people:[...data.quest_options.people,...refs],items:[...data.quest_options.items,...refs]};
       const card=node("article","","card");
       const header=node("div","","quest-header");
       header.append(node("small",(q.issuer==="admin"?"Administrator":name(o.people,q.issuer))+" → "+name(o.people,q.assignee)),
         node("strong",statusLabel(q),"quest-badge quest-"+q.status));
       card.append(header,node("h3",q.title),node("small",q.index+" / "+q.steps.length+" steps complete"));
+      if(q.parent)card.append(node("p","Delegated step · No share of the original reward"));
+      if(q.policy==="cooperative")card.append(node("p","Cooperative quest · Shared progress"));
+      if(q.chain)card.append(node("small","Quest chain · "+q.chain));
       if(q.reward){
         const heading=q.reward.released?"Returned to giver":q.reward.personal&&!q.payout?"Reserved with giver":"Planned reward";
         card.append(node("p",heading+" · "+rewardLabel(q.reward)));
@@ -126,6 +137,18 @@ const QuestBook=(()=>{
       }
       if(respond&&q.can_handoff)card.append(button("Hand over reward",()=>respond(q.id,"handoff")));
       if(respond&&q.assignee===data.user.id){
+        if(q.status==="active"&&!q.parent&&q.can_delegate===true&&q.index<q.steps.length){
+          const step=q.steps[q.index];
+          const targets=data.quest_options.people.filter(p=>![data.user.id,step.target,step.other].includes(p.id));
+          if(targets.length){
+            const details=node("details"),select=node("select"),label=node("label","Ask someone nearby");
+            for(const p of targets)select.append(new Option(p.name,p.id));
+            label.append(select);
+            details.append(node("summary","Delegate current step · Unpaid"),label,
+              button("Offer step",()=>respond(q.id,"delegate",{target:select.value,index:q.index})));
+            card.append(details);
+          }else card.append(node("small","Meet another eligible helper to delegate this step."));
+        }
         if(q.can_claim)card.append(button("Collect reward",()=>respond(q.id,"claim")));
         for(const a of q.status==="offered"?["Accept","Decline"]:q.status==="active"?["Abandon"]:[])
           card.append(button(a,()=>respond(q.id,a.toLowerCase())));
@@ -134,7 +157,7 @@ const QuestBook=(()=>{
     }
     return root;
   }
-  function editor(o,admin,submit,sourceQuest){
+  function editor(o,admin,submit,sourceQuest,commission=false){
     const box=node("div","","questbook"),steps=node("div");
     function field(parent,label,choices){
       const wrap=node("label",label),el=node(choices?"select":"input");
@@ -158,7 +181,9 @@ const QuestBook=(()=>{
     title.maxLength=160;
     if(sourceQuest)title.value=sourceQuest.title;
     let recipients;
-    if(admin){
+    if(commission){
+      recipients=Investigation.controls(box,o,field);
+    }else if(admin){
       const group=node("fieldset","","quest-recipients");
       group.append(node("legend","Assign to one or more characters"),
         node("small","NPCs start immediately. Players choose whether to accept. Each recipient has separate progress."));
@@ -180,7 +205,13 @@ const QuestBook=(()=>{
     function append(initial={}){
       if(steps.children.length>=24)return;
       const row=node("section","","card"),args=node("div");
-      const kind=field(row,"Step",["meet","visit","obtain","deliver","message"].map(id=>({id,name:id[0].toUpperCase()+id.slice(1)})));
+      const kinds=["meet","visit","obtain","deliver","message"];
+      if(admin&&o.facts){
+        kinds.push("introduce");
+        if(o.facts.length)kinds.push("learn","investigate","confirm","inform","report");
+        if(o.commissions?.length)kinds.push("recruit");
+      }
+      const kind=field(row,"Step",kinds.map(id=>({id,name:id[0].toUpperCase()+id.slice(1)})));
       row.append(args,button("Remove step",()=>row.remove()));steps.append(row);
       if(initial.kind)kind.value=initial.kind;
       kind.onchange=()=>{
@@ -190,7 +221,18 @@ const QuestBook=(()=>{
           read.item=reference(args,"Item type or specific copy",o.items,initial.item);
           const n=field(args,"Quantity");n.type="number";n.min=1;n.value=initial.quantity??1;read.quantity=()=>Number(n.value);
         }
-        if(k!=="obtain"){
+        if(["learn","investigate","confirm","inform","report"].includes(k)){
+          const fact=field(args,"Information",o.facts.map(f=>({id:f.id,name:f.topic+" · "+f.text})));
+          if(initial.fact)fact.value=initial.fact;
+          read.fact=()=>fact.value;
+        }
+        if(k==="recruit"){
+          const c=field(args,"Commission",o.commissions.map(c=>({id:c.id,name:c.title})));
+          if(initial.commission)c.value=initial.commission;
+          read.commission=()=>c.value;
+        }
+        if(k==="introduce")read.other=reference(args,"Introduce to",o.people,initial.other);
+        if(["meet","deliver","visit","message","introduce","inform","report"].includes(k)){
           const places=o.places.map(x=>({id:"place:"+x.id,name:"Place · "+x.name}));
           read.target=reference(args,k==="visit"?"Location":"Recipient or destination",
             k==="visit"?o.places:k==="deliver"?[...o.people,...places]:o.people,initial.target);
@@ -204,7 +246,7 @@ const QuestBook=(()=>{
       initial={};
     }
     const reward=o.reward_types&&(admin||o.reward_types.length)?rewardEditor(box,o,sourceQuest?.reward?.personal?null:sourceQuest?.reward,!admin):null;
-    const save=button(admin?"Create quest":"Offer quest",()=>submit({
+    const save=button(commission?"Create commission":admin?"Create quest":"Offer quest",()=>submit({
       title:title.value.trim(),...(reward?{reward:reward()}:{}),...recipients(),steps:[...steps.children].map(r=>r.valueOfStep())}));
     if(admin)save.className="primary";
     box.append(steps,button("+ Add step",()=>append()),save);

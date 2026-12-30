@@ -4,7 +4,7 @@ const studio=$("#studio"), page=$("#page"), modal=$("#modal"), alertBox=$("#aler
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const when=t=>t?new Date(t).toLocaleString():"";
 const prefix="/api/v1/";
-let data, worlds, wid="default", tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters", timer, serial=0, selected="", working=false;
+let data, worlds, wid="default", tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash.split("/")[0]==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters", timer, serial=0, selected="", working=false;
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
@@ -52,7 +52,7 @@ function signedOut(){
   draft=null;
   data=null;
   selected="";
-  tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters";
+  tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash.split("/")[0]==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters";
 }
 async function request(path,body){
   const res=await fetch(path,{cache:"no-store",...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
@@ -509,7 +509,7 @@ function applyLore(kind,body){
 }
 function editQuest(source){
   popup(source?"Reuse quest":"New quest","");
-  modal.append(QuestBook.editor(data.quest_options,true,b=>guard(async()=>{
+  modal.append(QuestBook.editor({...data.quest_options,...data.phase18},true,b=>guard(async()=>{
     const result=await request(base()+"quests",b);
     if(!Array.isArray(result))throw Error("Expected independent assignments.");
     modal.close();
@@ -526,13 +526,25 @@ function matchingQuests(rows,filter){
 }
 
 function questBoard(body){
-  body.innerHTML=`<div class="row"><label>Quest status<select id="quest-filter">
+  body.innerHTML=`<div id="investigation"></div><section id="quest-journal" class="stack"><div class="row"><label>Quest status<select id="quest-filter">
     <option value="all">All quests</option><option value="offered">Offered</option>
     <option value="active">All active</option><option value="assigned">Assigned</option>
     <option value="accepted">Accepted</option><option value="declined">Declined</option>
     <option value="abandoned">Abandoned</option><option value="completed">Resolved</option><option value="cancelled">Cancelled</option>
-    </select></label><small id="quest-count" role="status"></small></div><div id="quest-cards"></div>`;
+    </select></label><small id="quest-count" role="status"></small></div><div id="quest-cards"></div></section>`;
   const filter=$("#quest-filter"),cards=$("#quest-cards");
+  function commission(){
+    popup("New commission","");
+    const opts={...data.quest_options,...data.phase18};
+    modal.append(QuestBook.editor(opts,true,b=>guard(async()=>{
+      await request(base()+"commissions",b);
+      modal.close();
+      await load(true);
+      draw(true);
+      toast("Commission created");
+    }),null,true));
+  }
+  const investigate=Investigation.mount($("#investigation"),$("#quest-journal"),commission);
   function resolve(q,action){
     popup({complete:"Mark done",cancel:"Cancel quest",reward:"Edit reward"}[action],"");
     modal.append(QuestBook.resolution(data.quest_options,q,action,b=>guard(async()=>{
@@ -555,6 +567,7 @@ function questBoard(body){
   let previous="";
   function draw(force=false){
     const writable=!data.trial_mode||data.grant_enabled;
+    investigate(data,writable);
     const rows=matchingQuests(data.quests,filter.value);
     const signature=JSON.stringify([filter.value,rows,data.quests.length,writable]);
     if(!force&&(signature===previous||cards.querySelector("details[open]")||cards.contains(document.activeElement)))return;
@@ -1583,7 +1596,7 @@ async function command(cmd,id){
     case "remove-routes":case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
     case "tab":
       if(!canLeave())return;
-      if(["Users","Activity","Chats","Quests","Model logs","Settings"].includes(id)||location.hash.startsWith("#logs")||["#users","#activity","#chats","#quests","#settings"].includes(location.hash))
+      if(["Users","Activity","Chats","Quests","Model logs","Settings"].includes(id)||location.hash.startsWith("#logs")||location.hash.startsWith("#quests/")||["#users","#activity","#chats","#quests","#settings"].includes(location.hash))
         history.replaceState(null,"",location.pathname+location.search+(id==="Model logs"?"#logs":id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Activity"?"#activity":id==="Users"?"#users":id==="Settings"?"#settings":""));
       tab=id;selected="";return load();
     case "close":return modal.close();

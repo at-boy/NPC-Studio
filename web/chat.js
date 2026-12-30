@@ -782,7 +782,28 @@ $("journal").onclick=()=>{
   const close=()=>$("modal").close();
   const offer=button("+ Offer quest",()=>showModal("Offer quest",
     QuestBook.editor(data.quest_options,false,b=>post("/quests",b,close))));
-  showModal("My quests",offer,QuestBook.journal(data,(id,action)=>post("/quests/"+id+"/"+action,{},close)));
+  const knowledge=button("My knowledge",()=>{
+    const lore=data.lore;
+    const list=el("div","","questbook");
+    list.append(button("Back to my quests",()=>$("journal").click()));
+    if(lore.choices.length){
+      const select=el("select"),label=el("label","Choose an action");
+      lore.choices.forEach((c,i)=>select.append(new Option(c.label,String(i))));
+      label.append(select);
+      list.append(label,button("Perform action",()=>post("/lore",{session:lore.session,target:lore.choices[select.value].target},close)));
+    }
+    list.append(el("small","Open a private chat with one character to ask or share information."));
+    if(!lore.known.length)list.append(el("p","No information recorded yet."));
+    for(const fact of lore.known){
+      const card=el("article","","card");
+      card.append(el("h3",fact.topic),el("p",fact.text),el("small",fact.stance+" · Sources "+fact.origins));
+      if(fact.conflicts?.length)card.append(el("p","Conflicting reports · "+fact.conflicts.join(", "),"quest-warning"));
+      list.append(card);
+    }
+    showModal("My knowledge",list);
+  });
+  showModal("My quests",offer,...(data.lore?[knowledge]:[]),
+    QuestBook.journal(data,(id,action,body={})=>post("/quests/"+id+"/"+action,body,close)));
 };
 
 function incomingQuests(snapshot){
