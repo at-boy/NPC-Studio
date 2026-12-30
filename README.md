@@ -202,7 +202,7 @@ During an opt-in player trial this and quest offers are the only permitted admin
 
 ## Phase 13 · Quest journals
 
-Use **Admin → Quests** to offer work to an NPC or player, inspect steps and history, or spot missing references and supply shortages. Use **My quests** in the player menu to offer work to someone present, accept, decline or abandon. Names remain username-based identities. Quest steps may specify a catalogue type or an individual copy. A unique type requires a placement at creation and cannot be consumed, stacked or converted back.
+Use **Admin → Quests** to assign work to NPCs or offer it to players, inspect steps and history, or spot missing references and supply shortages. Use **My quests** in the player menu to offer work to someone present, accept, decline or abandon. Names remain username-based identities. Quest steps may specify a catalogue type or an individual copy. A unique type requires a placement at creation and cannot be consumed, stacked or converted back.
 
 Each step waits for the preceding one. Visiting means reaching the exact location. Meeting needs both parties present. Messages require exact spoken text in the recipient’s audience. Delivery requires a committed gift, net transfer on accepted trade, or placement at the specified destination. A promise, a pending offer and a rejected trade give no credit. Loss of required inventory reopens the acquisition step. The journal and actor changes are committed together. An NPC receives verified progress and decides how to respond. Offline users, inaccessible items and character choices can leave quests unfinished. A warning identifies missing references or insufficient world supply, without promising an accessible path.
 
@@ -218,8 +218,14 @@ The world API exposes quests and quest_options in player and admin state. POST J
 
 Other steps include visit with a location ID and message with a character ID and message. A location delivery target starts with place: followed by the location ID. Empty location IDs represent the town square. NPCs may propose steps in private conversation. Only authorized participants see their journal, while administrators can inspect all quests.
 
-For the isolated three-day study, run `python3 prepare_trial.py data /path/to/unused-folder --quests`. This replaces the ordinary seven-day fixture with 72 hours and three optional offers in the export only. Rowan starts with ink, the brass seal is in the library and Perrin has an exact message for Nessa. Nothing forces acceptance, movement or delivery. Launch with the existing trial instructions using the new data directory.
+For the isolated three-day study, run `python3 prepare_trial.py data /path/to/unused-folder --quests`. This replaces the ordinary seven-day fixture with 72 hours and three administrator assignments in the export only. Rowan starts with ink, the brass seal is in the library and Perrin has an exact message for Nessa. Residents decide how to act, including whether to abandon the assignment. Launch with the existing trial instructions using the new data directory.
 
 ### Quest reply window
 
 When an NPC submits a structured offer in a chat, voluntary departure waits up to 90 real seconds for the recipient to accept or decline. Each offer has its own clock. Saying something that sounds like a quest does not open a window. An unanswered offer stays in the journal. If the NPC intended to stay, timeout does not make them leave. Players may end the conversation at any point. NPC-only sessions retain their configured turn limit. During a player trial the world waits for pending player replies within this window.
+
+### Administrator assignments and history
+
+Choose a character’s name or **Action history** on the Characters tab to open Activity filtered to their records. Events include decisions, speech, outcomes, errors, related model calls and older pages. Use **Quest status** on the Quests tab to distinguish Assigned and Accepted, which are both active, from Offered, Declined, Abandoned and Resolved. **Reuse quest** copies the title and conditions into an editable draft with no recipients, progress or history.
+
+The admin endpoint accepts one assignee or a list of distinct character IDs in `assignees`. A list creates a batch with a separate quest per recipient. All entries validate before any are saved. The single form returns one quest and the list form returns an array. Administrator assignments to NPCs take effect immediately. Players and recipients of non-admin offers choose whether to accept. Older offers retain their original status. Assignment gives no instruction on how to act and grants no items. A character can still abandon work. Acquired individual objects appear separately from visible nearby objects in model requests.

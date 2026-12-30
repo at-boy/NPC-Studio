@@ -1002,7 +1002,7 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     result = {}
     if section == "quests":
         async with asynccontextmanager(player_clock)():
-            result = quests.create(d, "admin", b)
+            result = quests.assign(d, b)
             save(d)
             return result
     if section == "grant":

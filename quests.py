@@ -296,3 +296,24 @@ def admin(d):
     return [dict(deepcopy(q), alerts=list(_warnings(d, q))
                  if q["status"] in ("offered", "active") else [])
             for q in d.get("quests", {}).values()]
+
+
+def assign(d, body):
+    """One admin submission, independent journals, no changes on validation failure."""
+    multiple = "assignees" in body
+    recipients = body.get("assignees", [body.get("assignee")])
+    require(isinstance(recipients, list) and recipients and
+            all(isinstance(k, str) for k in recipients) and
+            len(set(recipients)) == len(recipients), "Select distinct recipients")
+    staged = dict(d, quests={})
+    batch = uid()
+    for key in recipients:
+        q = create(staged, "admin", dict(body, assignee=key))
+        q["batch"] = batch
+        if key in d["npcs"]:
+            q.update(status="active", assigned=True, history=[])
+            _record(q, "Assigned by administrator")
+            _advance(staged,q,[])
+    d.setdefault("quests",{}).update(staged["quests"])
+    rows = list(staged["quests"].values())
+    return rows if multiple else rows[0]

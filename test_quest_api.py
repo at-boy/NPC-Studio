@@ -15,7 +15,7 @@ def test_rowan_rehearsal(client, monkeypatch, root):
     q=c.post(admin+"quests",json=dict(title="Return the ink",assignee=r,steps=[
         dict(kind="obtain",item=ink),dict(kind="meet",target=m),
         dict(kind="deliver",item=ink,target=m)])).json()
-    assert q["status"]=="offered"
+    assert q["status"]=="active" and q["index"]==2
     seen=[]
     async def choose(n,w,*args):
         seen.append((n["name"],n["physical"].get("quest_journal")))

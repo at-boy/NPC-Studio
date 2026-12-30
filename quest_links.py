@@ -21,7 +21,7 @@ def options(d, actor=None):
     else:
         instances = d["items"].values()
     return dict(
-        people=[dict(id=p["id"], name=p["name"]) for p in people],
+        people=[dict(id=p["id"], name=p["name"], kind="npc" if p["id"] in d["npcs"] else "player") for p in people],
         places=[dict(id="", name="Town Square" if w.get("experiment") else w["name"])]
         + [dict(id=l["id"], name=l["name"]) for l in places],
         items=[dict(id=k, name=v) for k,v in kinds.items()] + [
