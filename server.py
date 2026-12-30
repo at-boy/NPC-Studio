@@ -1,5 +1,5 @@
 import asyncio, sys, activity, trial
-import commissions, lore
+import catalog, commissions, lore
 import quests, quest_links, routing, accounts, sky, waking
 import re
 from store import trial_time
@@ -676,7 +676,7 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"quests","lore","admin/commissions","admin/quests","admin/reoffer","admin/resolve","admin/providers","admin/items","admin/grant","admin/accounts","admin/rhythm","admin/daylight","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","lore","admin/commissions","admin/knowledge","admin/discoveries","admin/quests","admin/reoffer","admin/resolve","admin/providers","admin/items","admin/grant","admin/accounts","admin/rhythm","admin/daylight","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
                     or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon|claim|handoff|delegate)",suffix)
                 )
@@ -1237,6 +1237,16 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         finally:
             if token is not None:
                 trial_time.reset(token)
+    if section in ("knowledge", "discoveries"):
+        async with asynccontextmanager(player_clock)():
+            edit_catalog = catalog.knowledge if section == "knowledge" else catalog.discoveries
+            result = edit_catalog(d, b)
+            if LAB:
+                activity.record(d, "Admin", "Updated " + section,
+                                result.get("topic") or result["kind"],
+                                catalog_id=result.get("id") or result["item"])
+            save(d)
+            return result
     if section=="commissions":
         async with asynccontextmanager(player_clock)():
             result=commissions.create(d,b)
@@ -1338,6 +1348,7 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         if obj:
             key = obj["id"]
             owned = [i for i in d["items"].values() if i["type"] == key]
+            catalog.guard_type(d, owned, result)
             stacks = any(
                 q["inventory"].get(key)
                 for q in (*d["users"].values(), *d["npcs"].values())
