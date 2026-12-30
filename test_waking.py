@@ -88,7 +88,11 @@ def test_model_plans_sleep(monkeypatch):
     async def model(n, providers, context, schema, system, partial, log, transport):
         assert context["self"]["physical"]["rhythm"]["kind"]=="evening"
         assert context["fatigue_rules"]["minutes_until_exhaustion"]==720
-        choice=dict(BASE,travel="Sleep",sleep_hours=3.5,wake_reason="Catch the ferry")
+        if "sleep_hours" in schema["properties"]:
+            assert "travel" not in schema["properties"]
+            log["response"]=json.dumps(dict(sleep_hours=3.5,wake_reason="Catch the ferry"))
+            return
+        choice=dict(BASE,travel="Sleep")
         del choice["action"]
         log["response"]=json.dumps(choice)
     monkeypatch.setattr(engine,"_generate",model)

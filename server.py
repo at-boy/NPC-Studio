@@ -61,10 +61,32 @@ wake_checks = set()
 background = set()
 
 
+def linked_exchanges(d, extra):
+    """Index auxiliary model calls in the same commit as their parent turn."""
+    def collect(parent):
+        for field in ("rejected", "sleep_plan"):
+            child = parent.pop(field, None)
+            if child is None:
+                continue
+            key = uid()
+            child.update({k: parent[k] for k in ("npc","session","time","world_time") if k in parent})
+            child.update(id=key, parent_log=parent["id"])
+            parent[field + "_log"] = key
+            collect(child)
+            d["logs"][key] = {k: child[k] for k in ("id","npc","time","session","status","purpose")}
+            extra[f"worlds/{d['world']['id']}/model-logs/{key}.json"] = child
+
+    for path, log in list(extra.items()):
+        if "/model-logs/" in path:
+            collect(log)
+
+
 def save(d, extra=None):
     key = d["world"]["id"]
     if d.get("quests"):
         quests.advance(d)
+    if extra:
+        linked_exchanges(d, extra)
     files = documents(d)
     old = cache.get(key, {})
     db.commit(

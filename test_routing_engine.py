@@ -94,7 +94,12 @@ def test_not_retried(case):
 
     with pytest.raises((ValueError, httpx.HTTPError, asyncio.CancelledError)):
         decide(serve, log, partial=previews.append)
-    assert len(calls) == len(log["attempts"]) == 1
+    assert len(calls) == (2 if case == "bad_decision" else 1)
+    assert len(log["attempts"]) == 1
+    if case == "bad_decision":
+        assert log["rejected"]["response"] == "{}"
+        assert log["rejected"]["error"] in json.loads(calls[1].content)["messages"][0]["content"]
+        assert calls[0].url == calls[1].url
     assert log["attempts"][0]["status"] == {
         "cancelled": "cancelled", "bad_decision": "complete"
     }.get(case,"failed")

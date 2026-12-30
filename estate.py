@@ -1,6 +1,7 @@
 """Private residences. Only an administrator can publish a model proposal."""
 
 import json
+from fastapi import HTTPException
 
 import engine
 import roads
@@ -153,21 +154,29 @@ async def propose(d, p, parent, providers, log, *, transport=None):
         + "\nCharacter rules: "
         + p.get("rules", "")
     )
-    await engine._generate(
-        p, providers, context, schema, system, lambda _: None, log, transport
-    )
-    answer = json.loads(log["response"])
-    require(
-        isinstance(answer, dict)
-        and set(answer) == set(schema["properties"])
-        and isinstance(answer["items"], list)
-        and all(
-            isinstance(row, dict) and set(row) == set(item["properties"])
-            for row in answer["items"]
-        ),
-        "Malformed model proposal",
-    )
-    return _design(d, p, dict(answer, parent=parent))
+    async def generate():
+        await engine._generate(
+            p, providers, context, schema, system, lambda _: None, log, transport
+        )
+        try:
+            answer = json.loads(log["response"])
+            require(
+                isinstance(answer, dict)
+                and set(answer) == set(schema["properties"])
+                and isinstance(answer["items"], list)
+                and all(
+                    isinstance(row, dict) and set(row) == set(item["properties"])
+                    for row in answer["items"]
+                ),
+                "Malformed model proposal",
+            )
+            return _design(d, p, dict(answer, parent=parent))
+        except HTTPException as error:
+            if error.status_code != 422 or "rejected" in log:
+                raise
+            raise ValueError(error.detail) from error
+
+    return await engine.validated(generate, log)
 
 
 def approve(d, p, proposal):
