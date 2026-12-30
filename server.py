@@ -1,3 +1,4 @@
+import movement
 import asyncio, sys, activity, trial
 import catalog, commissions, lore
 import quests, quest_links, routing, accounts, sky, waking
@@ -88,6 +89,7 @@ def save(d, extra=None):
         quests.advance(d)
     if extra:
         linked_exchanges(d, extra)
+    movement.capture(d)
     files = documents(d)
     old = cache.get(key, {})
     db.commit(
@@ -96,7 +98,8 @@ def save(d, extra=None):
             **(extra or {}),
         }
     )
-    cache[key] = deepcopy(files)
+    # Trace entries are immutable. Each document pass creates fresh page lists.
+    cache[key] = {k: v if "/movements/" in k else deepcopy(v) for k,v in files.items()}
     worlds[key] = d
 
 
@@ -205,6 +208,7 @@ def relocate(d, p, location, admin=False):
     if old != p["location"]:
         p["revision"] = uid()
         release(d, p["id"])
+        movement.capture(d, "Relocation" if admin else "Move")
         if p["id"] in d["npcs"]:
             activity.record(
                 d,
@@ -407,7 +411,7 @@ def advance_clock(d):
     w = d["world"]
     old = len(w["journeys"])
     underway = {i for i, j in enumerate(w["journeys"]) if not j.get("arrived")}
-    changed = roads.tick(w)
+    changed = movement.tick(d)
     for i, j in enumerate(w["journeys"]):
         if i >= old:
             activity.record(
@@ -464,6 +468,8 @@ def advance_clock(d):
                     destination=p["location"],
                 )
             changed = True
+            if before[0] != p["location"]:
+                movement.capture(d, "Sleep")
             if before != (p["location"], available_npc(p)):
                 p["revision"] = uid()
                 release(d, p["id"])
@@ -631,6 +637,7 @@ async def lifespan(app):
     for d in worlds.values():
         town.initialize(d)
         life.initialize(d)
+        movement.capture(d)
         reconcile(d)
         advance_clock(d)
         save(d)
@@ -799,6 +806,7 @@ async def create(b: dict, req: Request):
     key = uid()
     name = text(b.get("name"), 100, True)
     d = new_world(key, name)
+    roads.init(d["world"])
     town.initialize(d)
     life.initialize(d)
     save(d)
@@ -957,6 +965,14 @@ def character_board(d):
                            memories=len(n.get("memories", [])),
                            relationships=len(n.get("relationships", {})))
                       for k, n in roster.items()])
+
+
+@app.get(A + "/movements")
+async def movement_history(wid: str, req: Request, since: int = 0):
+    auth(req)
+    d = worlds_for_login(wid)
+    require(0 <= since <= d["movements"]["count"], "Refresh the map", 409)
+    return movement.view(d, since)
 
 
 @app.get(A + "/characters")
@@ -1574,6 +1590,7 @@ async def wake(wid: str, b: dict):
 async def interact_object(wid: str, b: dict):
     d = get(wid)
     result = life.journal(d, player(d, b), b)
+    movement.capture(d, b["op"].capitalize())
     quest_links.commit_transfer(d,next(reversed(d["transactions"])))
     save(d)
     return result
@@ -1853,7 +1870,7 @@ async def generate(wid, sid):
                 return
             if s["status"] != "open":
                 return
-            roads.tick(d["world"])
+            movement.tick(d)
             before = len(s["messages"])
             listeners = quest_links.audience(d,s)
             for key, choice in zip(ids, choices):
@@ -1967,6 +1984,7 @@ async def generate(wid, sid):
                         problem = market
                 if d.get("quests"):
                     quests.advance(d)
+                movement.capture(d, "Trade" if market else target["op"].capitalize() if op == "item" else op.capitalize())
                 row = activity.result(d, p, s, choice, start, logs[key]["id"], problem)
                 facts = experience.evidence(d, p, s, row, heard_by[key])
                 audience = list(dict.fromkeys([*s["active"], *s["players"]]))

@@ -340,7 +340,7 @@ def depart(w, route_id, p, role):
     return w["journeys"][-1]
 
 
-def tick(w):
+def tick(w, observe=None):
     """Catch up arrivals and one-shot departures in chronological order after downtime."""
     stamp = world_now(w)
     zone = ZoneInfo(w["timezone"])
@@ -350,11 +350,13 @@ def tick(w):
 
     def arrive(until):
         nonlocal changed
-        for key, trip in list(active.items()):
+        for key, trip in sorted(active.items(), key=lambda pair: pair[1]["end"]):
             if datetime.fromisoformat(trip["end"]) <= until:
                 places[key]["parent"] = trip["destination"]
                 trip["arrived"] = True
                 del active[key]
+                if observe:
+                    observe("Arrival", datetime.fromisoformat(trip["end"]))
                 changed = True
 
     due = []
@@ -370,6 +372,8 @@ def tick(w):
         if key not in active and places[key]["parent"] == r["origin"]:
             _begin(w, r, "schedule", start)
             active[key] = w["journeys"][-1]
+            if observe:
+                observe("Departure", start)
         else:
             # Missing a departure cannot dispatch the vehicle unexpectedly later.
             w["departures"][r["id"]] = r["departure"]

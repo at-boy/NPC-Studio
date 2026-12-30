@@ -79,6 +79,14 @@ class Store:
             )
             data["quests"] = read(folder / "quests.json", {})
             data["items"] = read(folder / "items.json", {})
+            if (folder / "movements.json").exists():
+                data["movements"] = read(folder / "movements.json")
+                count = data["movements"]["count"]
+                rows = data["traces"] = []
+                for i in range(0, count, 256):
+                    rows.extend(read(folder / "movements" / f"{i:09d}.json"))
+                if len(rows) != count:
+                    raise ValueError("Incomplete movement history")
             if (folder / "timeline.json").exists():
                 data["timeline"] = read(folder / "timeline.json")
             for kind in ("npcs", "users"):
@@ -138,6 +146,10 @@ def documents(data):
         "items": data.get("items", {}),
         "quests": data.get("quests", {}),
     }
+    if "movements" in data:
+        files["movements"] = data["movements"]
+        for i in range(0, len(data["traces"]), 256):
+            files[f"movements/{i:09d}"] = data["traces"][i:i+256]
     if "timeline" in data:
         files["timeline"] = data["timeline"]
     for key in ("knowledge", "objects", "rules", "locations", "events"):

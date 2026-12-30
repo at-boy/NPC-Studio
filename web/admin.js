@@ -4,13 +4,14 @@ const studio=$("#studio"), page=$("#page"), modal=$("#modal"), alertBox=$("#aler
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const when=t=>t?new Date(t).toLocaleString():"";
 const prefix="/api/v1/";
-let data, worlds, wid="default", tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash.split("/")[0]==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters", timer, serial=0, selected="", working=false;
+let data, worlds, wid="default", tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash.split("/")[0]==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#map"?"Map":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters", timer, serial=0, selected="", working=false;
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
  Quests:"M5 3h14v18H5zM8 9l2 2 5-5M8 16h8",
  Homes:"M2 11l10-9 10 9M5 9v12h14V9M9 21v-8h6v8",
  Items:"M3 9h18v12H3zM3 9V4h18v5M9 9v3h6V9",
+ Map:"M3 5l6-3 6 3 6-3v17l-6 3-6-3-6 3zM9 2v17M15 5v17",
  Activity:"M2 12h5l3-9 4 18 3-9h5",
  Chats:"M3 4h14v10H9l-5 4v-4H3zM18 9h3v10h-2v3l-5-3h-4v-3",
  Sessions:"M3 4h18v13H9l-6 4zM7 9h10m-10 4h5",
@@ -52,7 +53,7 @@ function signedOut(){
   draft=null;
   data=null;
   selected="";
-  tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash.split("/")[0]==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters";
+  tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash.split("/")[0]==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#map"?"Map":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters";
 }
 async function request(path,body){
   const res=await fetch(path,{cache:"no-store",...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
@@ -71,6 +72,7 @@ async function guard(fn){
 }
 async function load(poll=false){
   const mark=++serial;
+  if(poll&&tab==="Map"&&$("#body")?.refresh)return $("#body").refresh();
   if(poll&&tab==="Characters"&&$("#body")?.refresh){
     const board=await request(base()+"characters");
     if(mark===serial&&!modal.open)return $("#body").refresh(board);
@@ -701,6 +703,8 @@ function render(){
       const o=n.item_proposal;
       body.insertAdjacentHTML("afterbegin",`<article class="card row"><div><small>Suggested by ${esc(n.name)}</small><h3>${esc(o.name)}</h3></div>${button("Review suggestion","suggestion",n.id)}</article>`);
     }
+  }else if(tab==="Map"){
+    Atlas.mount(body,since=>request(base()+"movements?since="+since));
   }else if(tab==="Activity"){
     activity(body);
   }else if(tab==="Chats"){
@@ -1622,8 +1626,8 @@ async function command(cmd,id){
     case "remove-routes":case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
     case "tab":
       if(!canLeave())return;
-      if(["Users","Activity","Chats","Quests","Model logs","Settings"].includes(id)||location.hash.startsWith("#logs")||location.hash.startsWith("#quests/")||["#users","#activity","#chats","#quests","#settings"].includes(location.hash))
-        history.replaceState(null,"",location.pathname+location.search+(id==="Model logs"?"#logs":id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Activity"?"#activity":id==="Users"?"#users":id==="Settings"?"#settings":""));
+      if(["Users","Map","Activity","Chats","Quests","Model logs","Settings"].includes(id)||location.hash.startsWith("#logs")||location.hash.startsWith("#quests/")||["#users","#map","#activity","#chats","#quests","#settings"].includes(location.hash))
+        history.replaceState(null,"",location.pathname+location.search+(id==="Model logs"?"#logs":id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Map"?"#map":id==="Activity"?"#activity":id==="Users"?"#users":id==="Settings"?"#settings":""));
       tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
@@ -1864,7 +1868,7 @@ $("#logout").onclick=()=>guard(async()=>{
 let polling=false;
 setInterval(async()=>{
   if(polling||working||studio.hidden||modal.open||document.hidden)return;
-  if(tab!=="Characters"&&tab!=="Users"&&tab!=="Quests"&&tab!=="Activity"&&tab!=="Chats"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
+  if(tab!=="Characters"&&tab!=="Users"&&tab!=="Quests"&&tab!=="Map"&&tab!=="Activity"&&tab!=="Chats"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
   polling=true;
   try{await load(true)}catch(err){toast(err.message,true)}finally{polling=false}
 },1800);
