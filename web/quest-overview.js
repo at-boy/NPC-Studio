@@ -93,19 +93,21 @@ const QuestOverview=(()=>{
     const count=el("small"),list=el("div","","qo-list"),tree=el("div"),card=el("article","","qo-detail");
     count.setAttribute("role","status");
     left.append(count,list);right.append(el("h3","Dependency tree"),tree,card);grid.append(left,right);
-    root.append(header,el("p","Each quest counts once, including commissions yet to be issued. Available means open for offers or discovery.","hint"),totals,controls,grid);
+    const explanation=el("p","","hint");
+    root.append(header,explanation,totals,controls,grid);
     panel.append(root);
     let nodes=[],selected="",data,last="";
-    function select(id){
+    function select(id,fromList=false){
       selected=id;
       if(!nodes.some(n=>n.id===id&&matches(n,filters)))clear();
-      draw(true);
+      draw({reveal:true,fromList});
     }
-    function draw(reveal=false){
+    function draw({reveal=false,fromList=false,poll=false}={}){
       for(const b of totals.children)b.setAttribute("aria-pressed",filters.status===b.value);
       const rows=nodes.filter(n=>matches(n,filters));
       count.textContent=rows.length+" of "+nodes.length+" quests";
       const n=rows.find(n=>n.id===selected)||rows.find(n=>n.requires.length||n.unlocks.length)||rows[0];
+      const preserveScroll=poll&&n?.id===selected;
       selected=n?.id||"";
       const top=list.scrollTop;
       list.replaceChildren();card.replaceChildren();
@@ -113,19 +115,19 @@ const QuestOverview=(()=>{
       if(!n){list.append(el("p","No matching quests."));return}
       let active;
       for(const row of rows){
-        const b=button("",()=>select(row.id));
+        const b=button("",()=>select(row.id,true));
         b.append(el("span",row.title),badge(row.status),el("small",row.giver));
         b.setAttribute("aria-pressed",row===n);
         if(row===n)active=b;
         list.append(b);
       }
       list.scrollTop=top;
-      if(active.offsetTop<list.scrollTop||active.offsetTop+active.offsetHeight>list.scrollTop+list.clientHeight)
+      if(!preserveScroll&&(active.offsetTop<list.scrollTop||active.offsetTop+active.offsetHeight>list.scrollTop+list.clientHeight))
         list.scrollTop=active.offsetTop;
       QuestTree.render(tree,nodes,n.id,select);
       details(card,n,nodes,data,select,openCommission);
       if(reveal){
-        active.focus({preventScroll:true});
+        if(fromList)active.focus({preventScroll:true});
         if(right.getBoundingClientRect().top<0||window.matchMedia("(max-width:760px)").matches)
           right.scrollIntoView({block:"start"});
       }
@@ -137,7 +139,12 @@ const QuestOverview=(()=>{
       const signature=JSON.stringify(fresh);
       if(last===signature)return;
       last=signature;nodes=fresh;
+      const available=nodes.filter(n=>n.status==="available");
+      const discoveries=available.filter(n=>n.source==="Discovery").length;
+      explanation.textContent="Each quest counts once, including unissued commissions."+
+        (discoveries?" Of "+available.length+" available, "+discoveries+" require reading or examining an object.":"");
       const focus=list.contains(document.activeElement);
+      const pressed=totals.contains(document.activeElement)?document.activeElement.value:null;
       totals.replaceChildren();
       const statuses=new Set(["","active","available","blocked","scheduled","completed",...nodes.map(n=>n.status)]);
       if(!statuses.has(filters.status))filters.status="";
@@ -153,7 +160,8 @@ const QuestOverview=(()=>{
         if(!values.includes(filters[key]))filters[key]="";
         input.value=filters[key];
       }
-      draw();
+      draw({poll:true});
+      if(pressed!==null)[...totals.children].find(b=>b.value===pressed)?.focus({preventScroll:true});
       if(focus)list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
     };
   }
