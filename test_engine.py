@@ -102,12 +102,12 @@ def test_presence_and_provenance():
 def test_choice_first_no_raw_memory_and_safe_preview(llama):
     log, previews = {}, []
     label='Read "speech": "secret"'
-    result=dict(travel=label,**BASE)
+    result=dict(choice=label,**BASE,plan="Private intention")
     npc=NPC if llama else dict(NPC,provider="ollama")
     def serve(request):
         body=json.loads(request.content)
         schema=body["response_format"]["json_schema"]["schema"] if llama else body["format"]
-        assert list(schema["properties"])[:2]==schema["required"][:2]==["travel","speech"]
+        assert list(schema["properties"])[:2]==schema["required"][:2]==["choice","speech"]
         assert "memory" not in schema["properties"]
         with pytest.raises(ValueError):
             engine._decision(json.dumps(dict(result,memory="fiction")),schema,[])
@@ -119,5 +119,6 @@ def test_choice_first_no_raw_memory_and_safe_preview(llama):
         return httpx.Response(200,text="".join(chunk(c) for c in json.dumps(result))+chunk("",True))
     decision=asyncio.run(engine.decide(npc,dict(options={label:("item",dict(op="read"))}),PEOPLE,[],{},PROVIDERS,previews.append,log,transport=httpx.MockTransport(serve)))
     assert decision["memory"]=="" and decision["travel"]==label
+    assert decision["plan"] == "Private intention"
     assert previews[-1]==BASE["speech"] and len(previews)>1
     assert all(BASE["speech"].startswith(p) for p in previews)

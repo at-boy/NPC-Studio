@@ -198,6 +198,52 @@ def journal(d, p, b):
     return result
 
 
+def commit_plan(p, s, choice):
+    """Save only explicit model updates after a successful turn."""
+    text = choice.get("plan", "").strip()
+    if text == "-":
+        p.pop("plan", None)
+        p.pop("plan_group", None)
+    elif text:
+        p["plan"] = text
+        p["plan_group"] = sorted(set(s.get("active", [])) | set(s.get("players", [])))
+
+
+def _investigation(physical, labels):
+    selected = []
+    budget = 400
+    for label in labels:
+        if len(label) + 4 <= budget:
+            selected.append(label)
+            budget -= len(label) + 4
+        if len(selected) == 5:
+            break
+    if selected:
+        physical["untried_choices"] = selected
+
+
+def investigation_choices(d, p, world):
+    """Only annotate visible choices, never reveal contents or linked discoveries."""
+    if p.get("private"):
+        return
+    tried = {(e["kind"], e["item"]) for e in d["world"].get("lore_events", [])
+             if e["actor"] == p["id"] and e["kind"] in ("read", "examine")}
+    _investigation(p["physical"], (
+        label for label, (op, target) in world["options"].items()
+        if op == "item" and target["op"] in ("read", "examine")
+        and (target["op"], target["id"]) not in tried
+    ))
+
+
+def replay_investigation(context):
+    """Project a recorded first encounter, with no previous reads or examinations."""
+    _investigation(context["self"]["physical"], (
+        label for label in context.get("available_choices", [])
+        if label.startswith(("Read ", "Examine "))
+    ))
+    return context
+
+
 def options(d, p, s, ids, world):
     w = d["world"]
     actions = world["options"]
@@ -224,6 +270,11 @@ def options(d, p, s, ids, world):
         home="assigned" if p.get("home") else "private quarters",
         aboard=sleep.aboard(w, p),
     )
+    if p.get("plan") and (
+        not p.get("private")
+        or (not s.get("public") and set(p.get("plan_group", [])) == set(ids))
+    ):
+        p["physical"]["plan"] = p["plan"]
     if p["physical"]["rhythm"]["kind"] == "sleepless":
         p["physical"]["requires_sleep"] = False
     elif state == "resting":
@@ -312,6 +363,7 @@ def options(d, p, s, ids, world):
                                description=v["description"][:120], open=v["open"]))
     labels = {k[:6] for k in shown}
     carried.sort(key=lambda row:row["copy"] not in labels)
+    investigation_choices(d, p, world)
 
 
 def apply(d, p, s, op, target, choice):

@@ -19,13 +19,16 @@ Only available_listeners can be addressed here. People mentioned in relationship
 
 For a changed opinion provide relationship_id and your updated relationship. For a changed ambition provide your updated goal. Leave unchanged fields empty."""
 _TRADE = """Use Give 1 to transfer a single gift directly with operation none. For a negotiated exchange choose Stay. Use operation none if not trading. To accept or reject an incoming pending offer, set operation and offer_id. An incoming offer gives you give and wants want from you. For a counter, reference the incoming offer_id and provide new terms. For an offer, specify a nonempty target participant ID and at least one item in give or want. Writing is never a trade field. In your own terms give lists your items and want lists what you ask for. Empty want means a gift. Use only item IDs and whole positive quantities."""
-_TRAVEL = """Choose travel first from available_choices. This is your single physical decision, including object use and social actions. A gesture cannot execute an action. Select the corresponding choice if desired. inventory_named lists carried supplies and visible individual copies. A copy label identifies one object. nearby_objects are not carried. Give 1 sends one item directly to the named recipient with operation none. Only a confirmed transfer counts. Stay leaves your surroundings unchanged. To read, select Read and wait for the result. To write or append, select that choice and put the words in writing. For an object suggestion, put the name on the first line of writing and an optional public description on the next. Approval is required. Otherwise leave writing empty.
+_OLD_CHOICE = """Choose travel first from available_choices. This is your single physical decision, including object use and social actions. A gesture cannot execute an action. Select the corresponding choice if desired."""
+_CHOICE = """Set choice to one exact available_choices label. Staying, interacting locally and moving are all valid when available. Speech and gestures do not perform actions. Consider awareness, work, your own aims and the results of recent choices. If a step is complete or repeating without progress, decide whether to continue or change approach. Untried choices are optional opportunities to investigate, with no guaranteed result.
+Use plan for a private intention across turns (next step and purpose, at most 240 characters). Empty keeps it, "-" clears it. A plan is never proof an action happened."""
+_ACTIONS = _CHOICE + """ inventory_named lists carried supplies and visible individual copies. A copy label identifies one object. nearby_objects are not carried. Give 1 sends one item directly to the named recipient with operation none. Only a confirmed transfer counts. Stay leaves your surroundings unchanged. To read, select Read and wait for the result. To write or append, select that choice and put the words in writing. For an object suggestion, put the name on the first line of writing and an optional public description on the next. Approval is required. Otherwise leave writing empty.
 Speak at your current location before moving. Moving or sleeping ends participation. Only an offered departure can start travel. Flexible appointments are optional. Only a structured invitation admits a guest. Protect personal details and hidden items."""
-# Match only a leading speech string, optionally preceded by the complete travel
+# Match only a leading speech string, optionally preceded by the complete choice
 # string. Escaped text resembling a speech field inside a label is never public.
 _FRAGMENT = r'(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*'
 _SPEECH = re.compile(
-    r'^\s*\{\s*(?:"travel"\s*:\s*"' + _FRAGMENT + r'"\s*,\s*)?'
+    r'^\s*\{\s*(?:"(?:choice|travel)"\s*:\s*"' + _FRAGMENT + r'"\s*,\s*)?'
     r'"speech"\s*:\s*"(' + _FRAGMENT + r')'
 )
 _TEXT = ("speech", "action", "relationship", "goal")
@@ -187,7 +190,13 @@ def _decision(raw, schema, pending):
         value.encode("utf-8")
     result = {k: obj[k] for k in (*_TEXT, "leave", "relationship_id")}
     result["memory"] = ""  # Memory is decided separately after execution.
-    if "travel" in props:
+    if "choice" in props:
+        plan = obj["plan"]
+        if not isinstance(plan, str) or len(plan) > 240:
+            raise ValueError("Invalid private plan")
+        plan.encode("utf-8")
+        result.update(travel=obj["choice"], plan=plan.strip())
+    elif "travel" in props:
         result["travel"]=obj["travel"]
     if "writing" in props:
         if not isinstance(obj["writing"],str) or len(obj["writing"])>3000:
@@ -380,6 +389,19 @@ async def sleep_plan(npc, providers, context, choice, log, transport, world_rule
     return await validated(generate, log)
 
 
+def _choice_schema(labels, properties):
+    return _object({"choice": _choice(labels), **properties, "plan": {"type": "string"}})
+
+
+def upgrade_prompt(context, schema, system):
+    """Replay a recorded decision with the same options and current decision contract."""
+    properties = dict(schema["properties"])
+    if "travel" in properties:
+        schema = _choice_schema(properties.pop("travel")["enum"], properties)
+        system = system.replace(_OLD_CHOICE, _CHOICE, 1)
+    return context, schema, system
+
+
 async def decide(npc, world, people, objects, session, providers, partial, log, *, transport=None):
     """Project a single pre-filtered view and return a validated decision, without applying it."""
     context, others, incoming = _projection(npc, world, people, objects, session)
@@ -391,7 +413,6 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     moves=world.get("options",{})
     if moves:
         context["available_choices"]=list(moves)
-        schema=_object({"travel":_choice(list(moves)), **schema["properties"]})
         if any(op in ("suggest","quest_offer") or op=="item" and target["op"] in ("write","append") for op,target in moves.values()):
             schema["properties"]["writing"]={"type":"string"}
             schema["required"].append("writing")
@@ -399,7 +420,7 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     role = _ROLE.replace("Speech is at most one short spoken sentence.", "Speak naturally in up to three short sentences.") if session.get("reply_to") else _ROLE
     system = role + "\nWorld rules: " + world.get("rules", "") + "\nCharacter rules: " + npc.get("rules", "")
     if moves:
-        system += "\n" + _TRAVEL
+        system += "\n" + _ACTIONS
     if any(op == "sleep" for op, _ in moves.values()):
         system += ("\nIf you choose sleep, you will plan when to wake in a separate request. "
                    "Morning and evening are preferences. Nocturnal means awake only between sunset "
@@ -441,6 +462,9 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     if context.get("fatigue_rules", {}).get("requires_sleep") is False:
         system = system.replace("Consider your time until exhaustion and whether you want to sleep or rest.",
                                 "You do not tire and do not require sleep.")
+    if moves:
+        schema = _choice_schema(list(moves), schema["properties"])
+
     async def turn():
         await _generate(npc,providers,context,schema,system,partial,log,transport)
         return _decision(log["response"], schema, context["pending"])

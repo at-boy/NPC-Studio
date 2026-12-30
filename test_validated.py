@@ -20,7 +20,7 @@ def run_sleep(outputs, log):
         if "sleep_hours" in body["response_format"]["json_schema"]["schema"]["properties"]:
             answer = outputs.pop(0)
         else:
-            answer = json.dumps(dict(BASE, travel="Sleep"))
+            answer = json.dumps(dict(BASE, plan="", choice="Sleep"))
         return httpx.Response(200, text=llama_event(answer, "stop"))
 
     return asyncio.run(engine.decide(dict(NPC, rules="personal constraint"),

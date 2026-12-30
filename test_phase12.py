@@ -14,7 +14,7 @@ def test_free_turn_intent_has_no_gesture_and_estimates_exhaustion(monkeypatch):
         assert context["fatigue_rules"]["fatigue_in_30_minutes"] == 100
         assert context["free_turns"]["fatigue_after_plain_rest_at_earliest_next_batch"] == 90
         assert context["fatigue_rules"]["after_one_hour_rest"] == 87.5
-        choice = dict(BASE, travel="Stay", speech="")
+        choice = dict(BASE, plan="", choice="Stay", speech="")
         del choice["action"]
         log["response"] = json.dumps(choice)
 

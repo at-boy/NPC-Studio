@@ -93,10 +93,10 @@ def test_model_plans_sleep(monkeypatch):
         assert context["self"]["physical"]["rhythm"]["kind"]=="evening"
         assert context["fatigue_rules"]["minutes_until_exhaustion"]==720
         if "sleep_hours" in schema["properties"]:
-            assert "travel" not in schema["properties"]
+            assert {"choice", "plan", "travel"}.isdisjoint(schema["properties"])
             log["response"]=json.dumps(dict(sleep_hours=3.5,wake_reason="Catch the ferry"))
             return
-        choice=dict(BASE,travel="Sleep")
+        choice=dict(BASE,plan="",choice="Sleep")
         del choice["action"]
         log["response"]=json.dumps(choice)
     monkeypatch.setattr(engine,"_generate",model)
