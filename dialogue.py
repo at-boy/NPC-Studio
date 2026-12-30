@@ -41,6 +41,13 @@ def history(d, s, key):
                 and old.get("status") == "ended" and _private_pair(old, pair)]
     previous.sort(key=lambda old: old.get("updated", ""), reverse=True)
     context = dict(actor=key, partner=other, excerpts=[])
+    # Projection may trim a long exchange down to a single system action.
+    # Retain bounded, audience-checked speech cues before that trimming.
+    recent = _shared(s, pair)
+    words = next((m["speech"] for m in reversed(recent)
+                  if m["sender"] == other and m.get("speech")), "")
+    context["latest"] = words[:220]
+    context["repeats"] = _repeats(recent, key, other)
     # One utterance per speaker per meeting, including requests and commitments in their own words.
     for old in previous[:2]:
         seen = set()
@@ -73,6 +80,17 @@ def _words(text):
         "tell", "your", "what", "about", "when", "where", "that", "please", "this", "need", "know"}
 
 
+def _repeats(messages, actor, partner):
+    counts = Counter((m["sender"], m["speech"]) for m in messages
+                     if m.get("sender") in (actor, partner) and m.get("speech"))
+    for m in reversed(messages):
+        count = counts.get((m.get("sender"), m.get("speech")), 0)
+        if count > 1:
+            return [dict(by="me" if m["sender"] == actor else "partner",
+                         times=count, words=m["speech"][:75])]
+    return []
+
+
 def enrich(context, history=None):
     """Summarise the already filtered view for spontaneous, two-person replies only."""
     if "private_conversation" not in context or context.get("visibility") != "private":
@@ -93,6 +111,7 @@ def enrich(context, history=None):
     include("partner", members[partner][:80])
     messages = [m for m in context["conversation"] if m["sender"] == partner]
     speech = next((m["speech"] for m in reversed(messages) if m.get("speech")), "")
+    speech = speech or history.get("latest", "")
     include("last_partner_words", speech[:220])
     lore = context["self"].get("physical", {}).get("lore", {})
     topics = lore.get("asked_about", [])
@@ -121,11 +140,7 @@ def enrich(context, history=None):
     actions = [m["action"] for m in messages if m.get("action")]
     if actions:
         include("last_partner_action", actions[-1][:120])
-    counts = Counter((m["sender"], m["speech"]) for m in context["conversation"]
-                     if m["sender"] in members and m.get("speech"))
-    repeats = [dict(by="me" if k == actor else "partner", times=n, words=text[:75])
-               for (k, text), n in counts.items() if n > 1]
-    include("repeated_lines", repeats[-1:])
+    include("repeated_lines", history.get("repeats") or _repeats(context["conversation"], actor, partner))
     for row in history.get("excerpts", []):
         include("earlier_meetings", out.get("earlier_meetings", []) + [row])
     context["dialogue"] = out

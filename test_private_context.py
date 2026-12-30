@@ -94,3 +94,16 @@ def test_only_projected_knowledge_can_surface_and_context_stays_bounded():
     assert "related_account" not in evidence
     assert "HIDDEN" not in json.dumps(evidence)
     assert dialogue._size(evidence) <= dialogue.BUDGET
+
+
+def test_repetition_survives_projection_trimming_without_using_unheard_words():
+    d,s=world()
+    s["messages"]=[dict(sender="a",speech="Old line")] * 25
+    s["messages"] += [dict(sender="b",speech="Can you tell me?")] * 3
+    s["messages"].append(dict(sender="b",speech="Private",heard=["b"]))
+    ctx=recorded()
+    ctx["conversation"]=[dict(sender="system",action="Weather")]
+    result=dialogue.enrich(ctx,dialogue.history(d,s,"a"))["dialogue"]
+    assert result["last_partner_words"]=="Can you tell me?"
+    assert result["repeated_lines"]==[dict(by="partner",times=3,words="Can you tell me?")]
+    assert "Private" not in str(result) and "Old line" not in str(result)
