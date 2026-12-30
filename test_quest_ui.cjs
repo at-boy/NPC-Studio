@@ -30,7 +30,7 @@ test("reuse posts independent recipients and editable steps without the original
  }
  const ui=require("node:vm").runInNewContext(require("node:fs").readFileSync(__dirname+"/web/quests.js","utf8")+";QuestBook",
    {document:{createElement:t=>new Element(t)},Option:class{constructor(n,v){this.value=v}}});
- const opts={people:[{id:"a",name:"Nessa",kind:"npc"},{id:"b",name:"Trix",kind:"player"},{id:"c",name:"Rowan",kind:"npc"}],places:[{id:"",name:"Town"}],items:[]};
+ const opts={people:[{id:"a",name:"Nessa",kind:"npc"},{id:"b",name:"Trix",kind:"player"},{id:"c",name:"Rowan",kind:"npc",support_only:true},{id:"d",name:"Elin",kind:"npc"}],places:[{id:"",name:"Town"}],items:[]};
  const src={id:"old",assignee:"a",status:"completed",title:"Supplies",history:[{}],
    steps:[{kind:"visit",target:""},{kind:"deliver",item:"missing",quantity:2,target:"place:",delivered:2,placed:["1","2"]},
      {kind:"message",target:"c",message:"News"}]};
@@ -38,6 +38,7 @@ test("reuse posts independent recipients and editable steps without the original
  ui.editor(opts,true,b=>result=b,src);
  const boxes=fields.filter(x=>x.type==="checkbox");
  assert.equal(boxes.length,3);
+ assert.ok(!boxes.some(box=>box.value==="c"));
  assert.ok(boxes.every(x=>!x.checked));
  boxes.slice(0,2).forEach(x=>{x.checked=true;x.onchange?.()});
  fields.find(x=>x.value==="Supplies").value="Supplies again";

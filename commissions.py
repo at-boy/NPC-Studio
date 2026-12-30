@@ -34,7 +34,7 @@ def init(d, raw, key):
     policy = raw.get("policy", "first")
     require(policy in ("first", "individual", "cooperative"), "Invalid distribution")
     candidates = raw.get("eligible", [])
-    require(isinstance(candidates, list) and all(isinstance(k, str) and person(d,k) and k != giver
+    require(isinstance(candidates, list) and all(isinstance(k, str) and quests.can_receive(d,k) and k != giver
             for k in candidates) and len(set(candidates)) == len(candidates), "Invalid recipient list")
     audience = raw.get("audience", "any")
     require(audience in ("any", "npc", "player"), "Invalid audience")
@@ -90,7 +90,7 @@ def create(d, raw):
 
 def eligible(d, c, key, check_fact=True):
     if (key == c["giver"] or (c["eligible"] and key not in c["eligible"])
-            or not person(d,key) or d["npcs"].get(key,{}).get("status","released") != "released"):
+            or not quests.can_receive(d,key) or d["npcs"].get(key,{}).get("status","released") != "released"):
         return False
     if c.get("audience","any") not in ("any","npc" if key in d["npcs"] else "player"):
         return False
@@ -304,7 +304,7 @@ def add_choices(d,p,world,ids,session):
     for q in [q for q in d.get("quests",{}).values() if q["assignee"]==key and can_delegate(d,q)][:3]:
         step=q["steps"][q["index"]]
         for i in targets[:3]:
-            if i not in (step.get("target"),step.get("other")):
+            if quests.can_receive(d,i) and i not in (step.get("target"),step.get("other")):
                 add("Delegate "+step["kind"]+" · "+q["title"]+" to "+person(d,i)["name"],
                     "delegate",(q["id"],q["index"],i))
 

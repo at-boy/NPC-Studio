@@ -304,11 +304,16 @@ def claim(d, actor, key):
     return q
 
 
+def can_receive(d, key):
+    """Supporting residents may issue quests and take part in objectives, never enroll."""
+    return bool(person(d, key)) and not d["npcs"].get(key, {}).get("support_only")
+
+
 def create(d, issuer, body):
     """Offer, never auto-accept. Discard client progress, status and history."""
     require(isinstance(body, dict))
     assignee = text(body.get("assignee"), 80, True)
-    require(person(d, assignee), "Choose an existing assignee")
+    require(can_receive(d, assignee), "Choose an existing character who can receive quests")
     if issuer != "admin":
         require(person(d, issuer) and (issuer == assignee or _together(d, issuer, assignee)),
                 "Choose a present assignee", 409)
@@ -342,6 +347,7 @@ def respond(d, actor, qid, action):
     expected, status = transitions[action]
     require(q["status"] == expected, "The quest has already changed", 409)
     if status=="active":
+        require(can_receive(d, actor), "This character cannot take quests", 409)
         commissions.guard_accept(d,q)
         q["accepted_at"]=now()
     if status in ("declined", "abandoned"):
@@ -617,7 +623,7 @@ def reoffer(d, key):
     q = d.get("quests",{}).get(text(key,80,True))
     require(q, "Quest not found", 404)
     require(not q.get("commission") and q["issuer"]=="admin" and q["assignee"] in d["npcs"]
-            and q["status"]=="offered", "Only pending admin offers to NPCs can be reoffered", 409)
+            and can_receive(d,q["assignee"]) and q["status"]=="offered", "Only pending admin offers to NPCs can be reoffered", 409)
     q.update(status="active",assigned=True)
     _record(q, "Reoffered and assigned by administrator")
     _advance(d,q,[])
