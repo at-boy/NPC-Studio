@@ -148,3 +148,28 @@ def test_reject_live_and_previously_enriched(base):
     bellwater.enrich(base)
     with pytest.raises(ValueError):
         bellwater.enrich(base)
+
+
+def test_shift_seed_preserves_world_and_keeps_real_appointments(base):
+    import bellwater_archive
+    import prepare_shifts
+    d = bellwater.enrich(base)
+    bellwater_archive.extend(d)
+    for resident in d["npcs"].values():
+        resident["location"] = "glass"
+    p = next(iter(d["npcs"].values()))
+    appointment = dict(time="09:00", minutes=360, mandatory=False, location=p.get("location","glass"),
+                       date="2027-01-02")
+    p["schedule"] = [appointment]
+    before = deepcopy(d)
+    prepare_shifts.staff(d)
+    assert p["schedule"] == [appointment]
+    for key in ("quests","items","timeline"):
+        assert d.get(key) == before.get(key)
+    for key in ("facts","discoveries","commissions","routes","experiment"):
+        assert d["world"][key] == before["world"][key]
+    assert all(n["workplaces"] and n["location"] == before["npcs"][k]["location"]
+               for k,n in d["npcs"].items())
+    assert sum(n["workplaces"][0]["required"] for n in d["npcs"].values()) == 9
+    with pytest.raises(ValueError):
+        prepare_shifts.staff(d)
