@@ -1,4 +1,5 @@
 import movement
+import awareness
 import asyncio, sys, activity, trial
 import catalog, commissions, lore
 import quests, quest_links, routing, accounts, sky, waking
@@ -966,7 +967,7 @@ def character_board(d):
                 rows=[dict(id=k, name=n["name"], status=n.get("status"),
                            current=current(k, n), last=latest.get(k), rhythm=sleep.profile(n),
                            location=activity.place(w, n.get("location", "")),
-                           condition=waking.display_condition(w, n), inventory=counts[k], quests=journal[k],
+                           condition=waking.display_condition(w, n), inventory=counts[k], quests=journal[k], plan=n.get("plan",""),
                            appointments=len(n.get("schedule", [])),
                            memories=len(n.get("memories", [])),
                            relationships=len(n.get("relationships", {})))
@@ -1753,6 +1754,7 @@ def inputs(d, s, key, instant=None, plan=None):
                 key=lambda m: m["time"],
             )[-12:]
         s = dict(s, messages=heard)
+    awareness.add(d, p, world, ids, s)
     return p, world, people, d["world"]["objects"], s, plan if plan is not None else providers
 
 
@@ -1879,6 +1881,7 @@ async def generate(wid, sid):
             movement.tick(d)
             before = len(s["messages"])
             listeners = quest_links.audience(d,s)
+            plan_session = dict(active=list(s["active"]), players=list(s["players"]))
             for key, choice in zip(ids, choices):
                 if narrator:
                     message(
@@ -1990,6 +1993,8 @@ async def generate(wid, sid):
                         problem = market
                 if d.get("quests"):
                     quests.advance(d)
+                if not problem:
+                    life.commit_plan(p, plan_session, choice)
                 movement.capture(d, "Trade" if market else target["op"].capitalize() if op == "item" else op.capitalize())
                 row = activity.result(d, p, s, choice, start, logs[key]["id"], problem)
                 facts = experience.evidence(d, p, s, row, heard_by[key])

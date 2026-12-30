@@ -664,6 +664,7 @@ function characterBoard(body){
       <div class="row"><img alt="" src="${esc(n.portrait||"/static/portraits/1.svg")}"><span class="tag"></span></div>
       <div><h2>${button(n.name,"actorHistory",n.id,"character-name")}</h2><p class="hint">${esc(n.description)}</p></div>
       <div class="current-activity"><strong></strong><span></span><small></small></div>
+      <div class="resident-plan" hidden><strong>Current plan</strong><p></p></div>
       <button type="button" class="rhythm-button" data-cmd="rhythm" data-id="${esc(n.id)}"><strong>Rhythm</strong><span></span></button>
       ${characterLinks(n)}
       <div class="inline">${button("Quests","actorQuests",n.id)}${button("Action history","actorHistory",n.id)}</div>
@@ -703,6 +704,9 @@ function characterBoard(body){
         (last.failed?"Last attempt failed · ":"Last action · ")+last.summary:"No action recorded yet";
       card.querySelector(".current-activity small").textContent=last?stamp(last.at):"";
       card.querySelector(".rhythm-button span").textContent=rhythmLine(r);
+      const plan=card.querySelector(".resident-plan");
+      plan.hidden=!r.plan;
+      plan.querySelector("p").textContent=r.plan||"";
       const journal=r.quests||{
         total:characterQuests(data.quests,n.id,"all","all").length,
         active:characterQuests(data.quests,n.id,"assignee","active").length
