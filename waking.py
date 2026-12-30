@@ -58,26 +58,32 @@ async def decide(w, p, triggers, providers, log, *, transport=None):
         appointments=appointments(w, p, now)[:6], triggers=triggers,
     )
     schema = engine._object(dict(
-        rise=dict(type="boolean"), hours=dict(type="number", minimum=0, maximum=240),
+        hours=dict(type="number", minimum=0, maximum=240),
         reason=dict(type="string"),
     ))
     system = (
-        "You are this sleeping character. You may wake now (rise true, hours 0) or "
-        "continue sleeping (rise false, hours until your next check, 0.5 to 240). "
+        "You are this sleeping character. Choose hours 0 to wake now, or "
+        "choose 0.5 to 240 hours to continue sleeping until your next check. "
         "Choose independently based on your own preferences, fatigue (0 fully rested, "
         "100 exhausted), personal goals, daylight, appointments and interruptions. "
         "Give a short in-character reason, not hidden reasoning. Do not speak or act. "
         "World rules: " + w.get("rules", "") + "\nCharacter rules: " + p.get("rules", "")
     )
-    await engine._generate(p, providers, context, schema, system, lambda _: None, log, transport)
-    result = json.loads(log["response"])
-    if (not isinstance(result, dict) or set(result) != {"rise", "hours", "reason"}
-            or type(result["rise"]) is not bool or type(result["hours"]) not in (int, float)
-            or not (result["hours"] == 0 if result["rise"] else 0.5 <= result["hours"] <= 240)
-            or not isinstance(result["reason"], str) or not 1 <= len(result["reason"].strip()) <= 300):
-        raise ValueError("Invalid wake choice")
-    result["reason"].encode()
-    return result
+
+    async def generate():
+        await engine._generate(p, providers, context, schema, system, lambda _: None, log, transport)
+        result = json.loads(log["response"], object_pairs_hook=sleep.unique_fields)
+        if not isinstance(result, dict) or set(result) != {"hours", "reason"}:
+            raise ValueError("Provide only hours and reason for this wake check")
+        hours, reason = result["hours"], result["reason"]
+        if type(hours) not in (int, float) or not (hours == 0 or 0.5 <= hours <= 240):
+            raise ValueError("Choose 0 hours to wake now or 0.5 to 240 hours to continue sleeping")
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 300:
+            raise ValueError("Give a nonempty wake check reason up to 300 characters")
+        reason.encode()
+        return dict(rise=hours == 0, hours=hours, reason=reason.strip())
+
+    return await engine.validated(generate, log)
 
 
 def display_condition(w, p):
