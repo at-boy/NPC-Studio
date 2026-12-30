@@ -534,6 +534,42 @@ function matchingQuests(rows,filter){
   return rows.filter(q=>q.status===filter);
 }
 
+function characterQuests(rows,id,role,status){
+  const relevant=rows.filter(q=>role==="assignee"?q.assignee===id:role==="issuer"?q.issuer===id:
+    q.assignee===id||q.issuer===id);
+  return matchingQuests(relevant,status);
+}
+function showCharacterQuests(n){
+  popup(n.name+" · Quests",`
+    <div class="stack">
+      <div class="inline"><label>Role<select id="actor-quest-role">
+        <option value="all">All involvement</option><option value="assignee">Received</option><option value="issuer">Issued</option>
+      </select></label><label>Status<select id="actor-quest-state">
+        <option value="all">All statuses</option><option value="offered">Offered</option>
+        <option value="active">All active</option><option value="assigned">Assigned</option>
+        <option value="accepted">Accepted</option><option value="completed">Resolved</option>
+        <option value="declined">Declined</option><option value="abandoned">Abandoned</option>
+        <option value="cancelled">Cancelled</option>
+      </select></label></div>
+      <small id="actor-quest-count" role="status"></small><div id="actor-quest-list"></div>
+    </div>`);
+  const role=$("#actor-quest-role"),status=$("#actor-quest-state"),list=$("#actor-quest-list");
+  function draw(){
+    const total=characterQuests(data.quests,n.id,role.value,"all");
+    const quests=matchingQuests(total,status.value);
+    $("#actor-quest-count").textContent="Showing "+quests.length+" of "+total.length+" · "+
+      matchingQuests(total,"active").length+" active · "+matchingQuests(total,"offered").length+" offered · "+
+      matchingQuests(total,"completed").length+" resolved";
+    if(!quests.length){
+      list.innerHTML=empty(total.length?"No quests match this status.":"No quests in this role.");
+      return;
+    }
+    list.replaceChildren(QuestBook.journal({...data,quests}));
+  }
+  role.onchange=status.onchange=draw;
+  draw();
+}
+
 function questBoard(body){
   body.innerHTML=`<div id="investigation"></div><section id="quest-journal" class="stack"><div class="row"><label>Quest status<select id="quest-filter">
     <option value="all">All quests</option><option value="offered">Offered</option>
@@ -630,7 +666,7 @@ function characterBoard(body){
       <div class="current-activity"><strong></strong><span></span><small></small></div>
       <button type="button" class="rhythm-button" data-cmd="rhythm" data-id="${esc(n.id)}"><strong>Rhythm</strong><span></span></button>
       ${characterLinks(n)}
-      ${button("Action history","actorHistory",n.id)}
+      <div class="inline">${button("Quests","actorQuests",n.id)}${button("Action history","actorHistory",n.id)}</div>
       <div class="inline">${button("Edit character","npc",n.id)}${homeButton(n)}${n.status==="draft"?"":button("Move","move",n.id)+button("Condition","condition",n.id)}</div>
       <small class="vitals"></small></article>`).join("")||empty("Create a character to begin your world.")}</div>`;
   const cards=[...body.querySelectorAll("#resident-cards article")];
@@ -1573,12 +1609,13 @@ function npcEditor(n={}){
   };
 }
 async function command(cmd,id){
-  if(tab==="Characters"&&["appointments","memories","relationships","npc","home","move","condition","rhythm","daylight"].includes(cmd)){
+  if(tab==="Characters"&&["actorQuests","appointments","memories","relationships","npc","home","move","condition","rhythm","daylight"].includes(cmd)){
     data=await request(base()+"state");
     if(id&&!npcById(id))return load();
   }
   switch(cmd){
     case "quest":return editQuest();
+    case "actorQuests":return showCharacterQuests(npcById(id));
     case "actorHistory":{
       tab="Activity";selected="";
       history.replaceState(null,"",location.pathname+location.search+"#activity");
