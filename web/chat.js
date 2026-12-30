@@ -214,7 +214,7 @@ function itemButton(x){
   label.append(el("small",[...nested,details(x)].filter(Boolean).join(" › ")));
   b.append(label,el("b","›"));return b;
 }
-function runAction(label,body,text){
+function runAction(label,body,text,quantity){
   if(pending)return;
   if(JSON.stringify(data.actions?.[label])!==JSON.stringify(body)){
     error(Error("This action changed. Check the current options."));return;
@@ -224,7 +224,8 @@ function runAction(label,body,text){
   if(body.op==="use"&&item?.consumable&&!confirm("Consume "+caption(item)+"?"))return;
   const previous=panel;
   if(panel)panel.result=null;
-  post("/interact",text===undefined?body:{...body,text},result=>{
+  const action=quantity===undefined?body:{...body,quantity};
+  post("/interact",text===undefined?action:{...action,text},result=>{
     if(panel!==previous)return;
     panel.result=result;panel.editor=null;
     if(["give","give_stack","deposit","withdraw"].includes(body.op))panel.id="";
@@ -248,7 +249,22 @@ function editDocument(label,body){
   panel.editor={node:editor,save,note,label,body};
   panel.result=null;drawGoods(true);area.focus();
 }
+function placeSupplies(label,body){
+  const max=Math.min(1000,data.user.inventory[body.id]);
+  const form=el("form","","writing"),wrap=el("label","Quantity to place here");
+  const amount=el("input");
+  amount.type="number";amount.min=1;amount.max=max;amount.value=1;
+  amount.required=true;amount.step=1;amount.inputMode="numeric";
+  wrap.append(amount);
+  form.append(wrap,el("button","Place here","primary"));
+  form.onsubmit=e=>{
+    e.preventDefault();
+    runAction(label,body,undefined,Number(amount.value));
+  };
+  return form;
+}
 function actionButton(label,body){
+  if(body.op==="deposit")return placeSupplies(label,body);
   const write=["write","append"].includes(body.op);
   return button(label,()=>write?editDocument(label,body):runAction(label,body),"tool");
 }

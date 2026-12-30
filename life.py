@@ -178,6 +178,8 @@ def journal(d, p, b):
         target=b.get("target"),
         result=result.get("id"),
     )
+    if b.get("op") == "deposit":
+        d["transactions"][key].update(results=result["ids"], quantity=result["quantity"])
     p["revision"] = uid()
     return result
 

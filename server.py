@@ -579,7 +579,7 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"quests","admin/quests","admin/reoffer","admin/grant","users","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","admin/quests","admin/reoffer","admin/items","admin/grant","users","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
                     or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon)",suffix)
                 )
@@ -1059,7 +1059,18 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         p["item_proposal"] = None
         p["revision"] = uid()
     elif section == "items":
-        result = goods.create(d, b)
+        async with asynccontextmanager(player_clock)():
+            result = goods.place_many(d,b)
+            if LAB:
+                kind = next(o for o in w["objects"] if o["id"] == result["type"])
+                outer = list(goods._chain(d["items"],result["id"]))[-1]["holder"]
+                scope, _, key = outer.partition(":")
+                location = key if scope == "place" else person(d,key)["location"]
+                activity.record(d,"Admin placement","Placed items",
+                    f"{result['quantity']} × {kind['name']} · {result['holder']}",
+                    item_ids=result["ids"],location=location)
+            save(d)
+            return d["items"][result["id"]] if result["quantity"] == 1 else result
     elif section == "move":
         actor = person(d, text(b.get("id"), 100, True))
         require(actor, "No such resident")

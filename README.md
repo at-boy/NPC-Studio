@@ -190,7 +190,7 @@ Byte counts distinguish the serialized request body, the UTF-8 response text sto
 
 ## Joining a live experiment
 
-Trials default to read-only. Add STUDIO_TRIAL_PLAY=1 alongside STUDIO_TRIAL=1 to enable /play on that copy. The observer remains at /watch. Use only on a trusted LAN. Anyone can use a username and see its conversations. Admin credentials still protect model logs and other administrator operations remain read-only apart from additive grants and quest offers in opt-in play trials.
+Trials default to read-only. Add STUDIO_TRIAL_PLAY=1 alongside STUDIO_TRIAL=1 to enable /play on that copy. The observer remains at /watch. Use only on a trusted LAN. Anyone can use a username and see its conversations. Admin credentials still protect model logs and other administrator operations remain read-only apart from additive grants, item placements and quest administration in opt-in play trials.
 
 The timeline marks the first username registration or return and the first player message separately. While players are present, there is a ten-second window between batches for starting conversations. The world clock waits for active player responses. Disconnected private groups release their characters after two real minutes offline, checked at batch boundaries. New player writes stop at the end of the observation.
 
@@ -198,7 +198,7 @@ The timeline marks the first username registration or return and the first playe
 
 In Users, choose Give item on a player card. Select a portable non-unique type or enter a new name and optional description. New types are portable and tradable. The quantity is added to the existing inventory. Each grant creates a dated admin Activity entry with the recipient, quantity and resulting balance. Repeating the same request ID returns the existing receipt. A new form creates a new grant.
 
-During an opt-in player trial this and quest offers are the only permitted admin world changes. It is unavailable on observation-only copies and after the clock stops.
+During an opt-in player trial administrators may also place objects and manage quests. It is unavailable on observation-only copies and after the clock stops.
 
 ## Phase 13 · Quest journals
 
@@ -231,3 +231,7 @@ Choose a character’s name or **Action history** on the Characters tab to open 
 The admin endpoint accepts one assignee or a list of distinct character IDs in `assignees`. A list creates a batch with a separate quest per recipient. All entries validate before any are saved. The single form returns one quest and the list form returns an array. Administrator assignments to NPCs take effect immediately. Players and recipients of non-admin offers choose whether to accept. Older offers retain their original status. Assignment gives no instruction on how to act and grants no items. A character can still abandon work. Acquired individual objects appear separately from visible nearby objects in model requests.
 
 For earlier administrator offers to NPCs, **Reoffer** applies the assignment rule to the original quest. It preserves the ID and history, records the admin action and checks current requirements. It cannot change a player offer, a peer offer or a quest that has already received a response. POST the existing quest ID as `{"id":"quest-id"}` to the authenticated admin/reoffer endpoint.
+
+### Placing quantities
+
+In Items → Place item, choose a type, quantity and destination. Use Unowned and Visible for accessible supplies. Each placed copy gets an independent ID. In My inventory, enter a quantity next to a supply and choose Place here. Player deposits preserve ownership. The admin/items and interact deposit endpoints accept an integer quantity from 1 to 1000 per operation, defaulting to one. Unique objects remain singletons. Multi-item placement is atomic. The response includes all copy IDs and a quantity, and retains the first item ID for older clients. Phase 13 play-enabled trials record admin placements on the timeline.

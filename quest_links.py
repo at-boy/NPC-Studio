@@ -76,8 +76,8 @@ def commit_transfer(d, key):
     if op in ("give", "give_stack"):
         emit(tx["actor"], tx["target"], tx["item"], 1)
     elif op in ("place", "deposit"):
-        item = tx["result"]
-        emit(tx["actor"], d["items"][item]["holder"], item, 1)
+        for item in tx.get("results",[tx["result"]]):
+            emit(tx["actor"], d["items"][item]["holder"], item, 1)
     elif op == "accept":
         o = tx["offer"]
         for a,b,g,w in (("sender","target","give","want"),("target","sender","want","give")):

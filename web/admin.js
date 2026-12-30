@@ -557,7 +557,7 @@ function render(){
     Quests:!data.trial_mode||data.grant_enabled?button("+ New quest","quest","","primary"):"",
     Characters:button("+ New character","npc","","primary"),
     Sessions:button("+ NPC conversation","start","","primary"),
-    Items:button("+ Place item","placeItem","","primary"),
+    Items:!data.trial_mode||data.grant_enabled?button("+ Place item","placeItem","","primary"):"",
     Objects:button("+ New object","object","","primary"),
     World:button("+ New world","create","","primary")
   };
@@ -926,6 +926,7 @@ function itemEditor(){
   const people=[...data.npcs,...data.users];
   popup("Place an item",`
     <label>Object type<select name="type">${data.objects.map(o=>option(o.id,o.name)).join("")}</select></label>
+    ${field("quantity","Quantity",1,"number","required min=1 max=1000 step=1 inputmode=numeric")}
     ${field("title","Individual title · optional","","text","maxlength=200")}
     <label>Place in<select name="holder">
       <optgroup label="Locations">${option("place:",data.world.name)}${ordered(data.world.locations).map(l=>option("place:"+l.id,where(l.id))).join("")}</optgroup>
@@ -935,9 +936,12 @@ function itemEditor(){
     <label>Owner<select name="owner">${option("","Unowned")}${people.map(p=>option(p.id,p.name)).join("")}</select></label>
     <label>Visibility<select name="visibility">${option("visible","Visible")}${option("hidden","Hidden")}${option("private","Private to owner")}</select></label>
     ${field("text","Initial writing","","area","maxlength=16000")}`,"items","","Place item");
-  const {type,holder,owner,text}=modal.querySelector("form").elements;
+  const {type,holder,owner,text,quantity}=modal.querySelector("form").elements;
   function update(){
     const o=data.objects.find(o=>o.id===type.value);
+    quantity.max=o.unique?1:1000;
+    quantity.readOnly=!!o.unique;
+    if(o.unique)quantity.value=1;
     for(const g of holder.querySelectorAll("optgroup:not(:first-child)"))g.disabled=o.portable===false;
     if(o.portable===false&&!holder.value.startsWith("place:"))holder.value="place:";
     const [scope,key]=holder.value.split(":");
@@ -1339,7 +1343,10 @@ async function save(form){
     await checkProposal(form.dataset.id);
     body={id:form.dataset.id,proposal:proposalValue()};
   }
-  if(kind==="items")body.owner=form.elements.owner.value;
+  if(kind==="items"){
+    body.owner=form.elements.owner.value;
+    body.quantity=Number(body.quantity);
+  }
   if(kind==="approve-item")body.proposal_id=npcById(body.id).item_proposal.id;
   if(kind==="objects"||kind==="approve-item"){
     for(const k of Object.keys(flags))body[k]=fd.has(k);

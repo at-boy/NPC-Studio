@@ -61,6 +61,21 @@ def _entry(actor, value):
     )
 
 
+def quantity(b):
+    n = b.get("quantity", 1)
+    require(type(n) is int and 1 <= n <= 1000, "Enter 1 to 1000 whole items per placement")
+    return n
+
+
+def place_many(d, b):
+    """Build the whole batch before publishing any physical copies."""
+    n = quantity(b)
+    staging = dict(d,items=dict(d["items"]))
+    created = [create(staging,b) for _ in range(n)]
+    d["items"].update((i["id"],i) for i in created)
+    return dict(created[0], ids=[i["id"] for i in created], quantity=n)
+
+
 def create(d, b):
     require(isinstance(b, dict))
     types = _types(d)
@@ -328,12 +343,16 @@ def act(d, p, b):
         receipt(d, other, p, f"Received 1 {title} from {p['name']}.")
         return dict(id=key, message=f"Gave 1 {title} to {other['name']}.")
     if op == "deposit":
-        item = create(d, dict(type=key, holder=place, owner=actor))
-        p["inventory"][key] -= 1
+        n = quantity(b)
+        require(n <= p["inventory"][key], "Insufficient inventory", 409)
+        item = place_many(d, dict(type=key, holder=place, owner=actor, quantity=n))
+        p["inventory"][key] -= n
         if not p["inventory"][key]:
             del p["inventory"][key]
         p["revision"] = uid()
-        return dict(id=item["id"], message=f"Placed {types[key]['name']} here.")
+        count = f"{n} × " if n > 1 else ""
+        return dict(id=item["id"],ids=item["ids"],quantity=n,
+                    message=f"Placed {count}{types[key]['name']} here.")
     if op == "search":
         holder = "item:" + key if key else place
         found = []
