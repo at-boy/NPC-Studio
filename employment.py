@@ -86,12 +86,13 @@ def summary(w, p):
     delta, state, row = min((*_window(r, now), r) for r in p["workplaces"])
     places = roads._places(w)
     site = row["location"]
+    present = state == "active" and p.get("location") == site
     if state == "active":
         state = "on duty" if p.get("location") == site else "away during shift"
         condition = p.get("condition", {}).get("state")
         if condition in ("sleeping", "resting"):
             state = condition + " during shift"
-    locked = (state == "on duty" and row["required"] and not row["travel"]
+    locked = (present and row["required"] and not row["travel"]
               and roads._aboard(places, site) not in roads._active(w))
     chain = []
     for key in roads._chain(places, site):

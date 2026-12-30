@@ -139,3 +139,12 @@ def test_player_only_sees_anonymous_posted_hours_on_site(client):
     response = client.get(W + "/state", params=user)
     assert response.json()["opening_hours"][0]["facilities"] == "Dry dock"
     assert "Private task" not in response.text
+
+
+def test_rest_during_required_work_is_not_a_break(pair):
+    d, p = pair
+    p["condition"] = dict(state="resting")
+    scene = {}
+    assert list(community.choices(d, p, {}, scene)) == ["Stay"]
+    assert scene["work"]["status"] == "resting during shift"
+    assert employment.locked(d["world"], p)
