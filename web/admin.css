@@ -156,3 +156,23 @@ dialog input[type=datetime-local]{min-width:0}
 #resident-cards .tag{max-width:100%;overflow-wrap:anywhere;line-height:1.45}
 .current-activity{display:grid;align-content:start;gap:4px;padding:12px 14px;background:var(--paper);border-radius:9px;font-size:14px}
 .current-activity strong{color:var(--red)}
+
+#board-sky{margin-top:7px;color:var(--red);font-weight:600;font-size:14px}
+.rhythm-button{display:grid;gap:4px;text-align:left;background:transparent}
+.rhythm-button span{font-size:13px;font-weight:400}
+.cycle-editor{margin:0;padding:0;min-width:0;border:0}
+.cycle-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cycle-pair input{min-width:0;max-width:100%}
+.light-preview{background:var(--paper);border-radius:11px;padding:14px;color:var(--red)}
+.light-strip{display:flex;height:30px;border-radius:6px;overflow:hidden}
+.light-hours,.light-legend{display:flex;color:var(--muted);justify-content:space-between;font-size:12px;margin-top:3px}
+.light-legend{flex-wrap:wrap;gap:6px 12px;color:var(--ink);font-size:14px;margin-top:12px}
+.light-legend span{text-transform:capitalize}
+.light-legend i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:3px}
+.light-day{background:#e8bc5c}
+.light-dawn{background:#b18ba9}
+.light-night{background:#203956}
+.light-dusk{background:#c96e52}
+@media(max-width:425px){.cycle-pair{grid-template-columns:minmax(0,1fr)}}
+.sleep-record ol{padding-left:20px;margin:10px 0 0}
+.sleep-record li+li{margin-top:10px}

@@ -568,6 +568,7 @@ function characterBoard(body){
   }catch{}
   body.innerHTML=`<section class="card character-filter">
     <div class="row"><strong id="visible-count"></strong><small id="live-clock"></small></div>
+    <div id="board-sky"></div>
     <div class="inline" role="group" aria-label="Show characters">
       <button type="button" value="">All characters</button>
       ${data.npcs.map(n=>`<button type="button" value="${esc(n.id)}">${esc(n.name)}</button>`).join("")}
@@ -576,6 +577,7 @@ function characterBoard(body){
       <div class="row"><img alt="" src="${esc(n.portrait||"/static/portraits/1.svg")}"><span class="tag"></span></div>
       <div><h2>${button(n.name,"actorHistory",n.id,"character-name")}</h2><p class="hint">${esc(n.description)}</p></div>
       <div class="current-activity"><strong></strong><span></span><small></small></div>
+      <button type="button" class="rhythm-button" data-cmd="rhythm" data-id="${esc(n.id)}"><strong>Rhythm</strong><span></span></button>
       ${characterLinks(n)}
       ${button("Action history","actorHistory",n.id)}
       <div class="inline">${button("Edit character","npc",n.id)}${homeButton(n)}${n.status==="draft"?"":button("Move","move",n.id)+button("Condition","condition",n.id)}</div>
@@ -600,6 +602,7 @@ function characterBoard(body){
       return r.id!==n.id||r.name!==n.name||r.status!==n.status;
     }))return load();
     $("#live-clock").textContent="World time · "+stamp(board.at)+" · "+(board.trial||"Live");
+    $("#board-sky").textContent=phaseLabel(board.sky);
     board.rows.forEach((r,i)=>{
       const card=cards[i],n=data.npcs[i],last=r.last;
       const signature=JSON.stringify(r);
@@ -612,6 +615,7 @@ function characterBoard(body){
       card.querySelector(".current-activity span").textContent=last?
         (last.failed?"Last attempt failed · ":"Last action · ")+last.summary:"No action recorded yet";
       card.querySelector(".current-activity small").textContent=last?stamp(last.at):"";
+      card.querySelector(".rhythm-button span").textContent=rhythmLine(r);
       card.querySelector(".vitals").textContent=n.status==="draft"?"Approve a home to release this character.":conditionLine(r);
       card.querySelectorAll(".character-links button").forEach((btn,j)=>{
         const label=["Appointments","Memories","Relationships","Inventory"][j];
@@ -627,7 +631,7 @@ function characterBoard(body){
 function render(){
   const titles={
     Quests:!data.trial_mode||data.grant_enabled?button("+ New quest","quest","","primary"):"",
-    Characters:button("+ New character","npc","","primary"),
+    Characters:`<div class="inline">${button("Daylight","daylight")}${button("+ New character","npc","","primary")}</div>`,
     Sessions:button("+ NPC conversation","start","","primary"),
     Items:!data.trial_mode||data.grant_enabled?button("+ Place item","placeItem","","primary"):"",
     Objects:button("+ New object","object","","primary"),
@@ -678,7 +682,7 @@ function render(){
   }
 }
 const workloads={
-  autonomous:"Autonomous turns and NPC conversations",
+  autonomous:"Autonomous turns, NPC conversations and wake decisions",
   memory:"Autonomous memories",
   chat:"Player conversations",
   chat_memory:"Player conversation memories",
@@ -1160,17 +1164,133 @@ function itemEditor(){
   type.onchange=holder.onchange=update;
   update();
 }
+const rhythms={
+  flexible:["Flexible","The character chooses when to sleep and when to wake."],
+  morning:["Early bird","Prefers to wake early and sleep earlier in the evening."],
+  evening:["Night owl","Prefers to wake later and stay up into the night."],
+  daylight:["Daylight only","Can be awake from sunrise until sunset. Darkness forces sleep."],
+  nocturnal:["Nocturnal","Can be awake from sunset until sunrise, including dusk and dawn. Daylight forces sleep."],
+  cycle:["Extended cycle","The character stays awake until the active interval ends or exhaustion forces sleep. After the minimum sleep interval, they decide whether to wake up."]
+};
+function rhythmLine(n){
+  const r=n.rhythm||{};
+  return (rhythms[r.kind]||rhythms.flexible)[0]+" · "+(r.awake_hours??20)+" h awake / "+(r.sleep_hours??8)+" h sleep";
+}
+function sleepTime(at){
+  if(!at)return "";
+  return new Date(at).toLocaleString(undefined,{timeZone:data.world.timezone||"UTC",dateStyle:"medium",timeStyle:"short",hourCycle:"h23"});
+}
 function conditionLine(n){
   const c=n.condition||{};
-  return [c.state||"awake",Math.round(c.fatigue||0)+"% fatigue",c.wake_at?"until "+stamp(c.wake_at):""].filter(Boolean).join(" · ");
+  const next=c.wake_at?(c.state==="resting"?"Rest ends ":"Next wake check ")+sleepTime(c.wake_at):"";
+  return [c.state||"awake",Math.round(c.fatigue||0)+"% fatigue",next,c.wake_reason].filter(Boolean).join(" · ");
+}
+function phaseLabel(sky){
+  if(!sky)return "";
+  const name={day:"Day",dusk:"Dusk",night:"Night",dawn:"Dawn"}[sky.phase];
+  return [name,"Sunrise "+sky.sunrise,"Sunset "+sky.sunset].join(" · ");
+}
+function lightSegments(sunrise,sunset,twilight){
+  function minutes(value){
+    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))throw Error("Choose both sunrise and sunset.");
+    return Number(value.slice(0,2))*60+Number(value.slice(3));
+  }
+  const rise=minutes(sunrise),set=minutes(sunset),day=(1440+set-rise)%1440;
+  if(!day)throw Error("Sunrise and sunset must differ.");
+  if(!Number.isInteger(twilight)||twilight<0||twilight>180)throw Error("Use 0–180 whole minutes of twilight.");
+  if(2*twilight>=1440-day)throw Error("Shorten twilight so there is time for night between dusk and dawn.");
+  // Sort on the local clock so daylight or twilight can cross midnight.
+  const cuts=[0,rise,set,(set+twilight)%1440,(rise+1440-twilight)%1440,1440].sort((a,b)=>a-b);
+  const parts=[];
+  for(let i=1;i<cuts.length;i++){
+    const start=cuts[i-1],span=cuts[i]-start;
+    if(!span)continue;
+    const elapsed=(start-rise+1440)%1440;
+    const phase=elapsed<day?"day":elapsed<day+twilight?"dusk":elapsed>=1440-twilight?"dawn":"night";
+    parts.push({phase,minutes:span});
+  }
+  return parts;
+}
+function daylightEditor(){
+  const cfg=data.world.daylight||{sunrise:"06:00",sunset:"18:00",twilight:60};
+  const edit=data.rhythm_editable;
+  popup("Daylight · "+data.world.name,`<fieldset class="stack cycle-editor" ${edit?"":"disabled"}>
+    <small>World time · ${esc(data.world.timezone)} · Applies to everyone in this world.</small>
+    <div class="light-preview" aria-live="polite"></div>
+    <div class="cycle-pair">
+      ${field("sunrise","Sunrise",cfg.sunrise,"time","required step=60")}
+      ${field("sunset","Sunset",cfg.sunset,"time","required step=60")}
+    </div>
+    ${field("twilight","Twilight · minutes per transition",cfg.twilight,"number","required min=0 max=180 step=1")}
+    <small>Dusk begins at sunset. Dawn ends at sunrise. Use zero for direct transitions between day and night.</small>
+  </fieldset>`,edit?"daylight":null,"","Save daylight");
+  const box=modal.querySelector(".cycle-editor"),preview=box.querySelector(".light-preview");
+  function draw(){
+    const {sunrise,sunset,twilight}=box.elements;
+    twilight.setCustomValidity("");
+    try{
+      const parts=lightSegments(sunrise.value,sunset.value,twilight.valueAsNumber);
+      const legend=["day","dusk","night","dawn"].map(phase=>{
+        const duration=parts.filter(s=>s.phase===phase).reduce((total,s)=>total+s.minutes,0);
+        const label=[duration>=60?Math.floor(duration/60)+"h":"",duration%60?duration%60+"m":""].filter(Boolean).join(" ");
+        return duration?`<span><i class="light-${phase}"></i>${phase} · ${label}</span>`:"";
+      }).join("");
+      preview.innerHTML=`<div class="light-strip" aria-hidden="true">${parts.map(s=>`<i class="light-${s.phase}" style="flex:${s.minutes}"></i>`).join("")}</div>
+        <div class="light-hours"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+        <div class="light-legend">${legend}</div>`;
+    }catch(error){
+      twilight.setCustomValidity(error.message);
+      preview.textContent=error.message;
+    }
+  }
+  box.oninput=draw;
+  draw();
+}
+function rhythmEditor(n){
+  const r=n.rhythm||{},edit=data.rhythm_editable;
+  popup(n.name+" · Sleep rhythm",`<fieldset class="stack cycle-editor" ${edit?"":"disabled"}>
+    <small>${esc(phaseLabel(data.character_board.sky))}</small>
+    <label>Pattern<select name="kind">${Object.entries(rhythms).map(([id,[label]])=>option(id,label,r.kind||"flexible")).join("")}</select></label>
+    <p id="pattern-note"></p>
+    <div class="cycle-pair">
+      ${field("awake_hours","Awake hours",r.awake_hours??20,"number","required min=1 max=240 step=0.5")}
+      ${field("sleep_hours","Sleep hours",r.sleep_hours??8,"number","required min=1 max=168 step=0.5")}
+    </div>
+    <small>Hours to exhaustion from full energy and hours to recover from exhaustion. Comfort can speed recovery.</small>
+    <div class="inline"><button type="button" id="long-cycle">Try 72 h awake / 16 h asleep</button><button type="button" id="default-cycle">Reset to flexible</button></div>
+    <label>Personal preferences · optional<textarea name="preference" maxlength="300" placeholder="I like to rise before the fishing boats return.">${esc(r.preference)}</textarea></label>
+    <small>The character considers these preferences when deciding whether to sleep or wake up.</small>
+  </fieldset>`,edit?"rhythm":null,n.id,"Save rhythm");
+  const {kind,awake_hours,sleep_hours}=modal.querySelector("fieldset").elements;
+  function explain(){$("#pattern-note").textContent=rhythms[kind.value][1]}
+  function preset(type,awake,asleep){
+    kind.value=type;awake_hours.value=awake;sleep_hours.value=asleep;explain();
+  }
+  $("#long-cycle").onclick=()=>preset("cycle",72,16);
+  $("#default-cycle").onclick=()=>preset("flexible",20,8);
+  kind.onchange=explain;
+  explain();
+}
+function sleepRecord(h){
+  const checks=(h.wake_checks||[]).map(c=>`<li>
+    <small>${esc(sleepTime(c.at))}</small> · <strong>${c.rise?"Chose to wake":"Chose to keep sleeping"}</strong>
+    ${c.reason?`<p>${esc(c.reason)}</p>`:""}
+    ${!c.rise&&c.wake_at?`<small>Next wake check · ${esc(sleepTime(c.wake_at))}</small>`:""}
+  </li>`).join("");
+  const cause=h.cause||(h.forced?"Exhaustion":"");
+  return `<article class="card sleep-record"><strong>${esc([h.state,cause,h.interrupted?"Interrupted":""].filter(Boolean).join(" · "))}</strong>
+    <p>${esc(where(h.location))} · Comfort ${esc(h.comfort)}</p>
+    <small>${esc(sleepTime(h.start))}${h.end?" → "+esc(sleepTime(h.end)):" · In progress"}</small>
+    ${h.wake_at?`<p>Original ${h.state==="sleeping"?"wake check":"rest end"} · ${esc(sleepTime(h.wake_at))}</p>`:""}
+    ${h.wake_reason?`<p>${esc(h.wake_reason)}</p>`:""}
+    ${checks?`<ol>${checks}</ol>`:""}</article>`;
 }
 function showCondition(n){
-  const history=(n.sleep_history||[]).slice().reverse().map(h=>`<div><strong>${esc(h.state)}${h.forced?" · Exhaustion":""}${h.interrupted?" · Interrupted":""}</strong>
-    <p>${esc(where(h.location))} · Comfort ${esc(h.comfort)}</p><small>${esc(stamp(h.start))} → ${esc(stamp(h.end||h.wake_at))}${h.end?"":" (expected)"}</small></div>`).join("");
+  const history=(n.sleep_history||[]).slice().reverse().map(sleepRecord).join("");
   popup(n.name+" · Condition",`<div class="stack"><p>${esc(conditionLine(n))}</p>
     <div class="inline">${(n.condition?.state||"awake")==="awake"?button("Rest","rest",n.id)+button("Sleep","sleep",n.id):n.condition.state==="resting"?button("Finish resting","rise",n.id):""}
     ${n.condition?.state==="sleeping"?button("Reflect on memories","reflect",n.id):""}</div>
-    <h3>Sleep history</h3>${history||empty("No recorded sleep yet.")}</div>`);
+    <h3>Sleep history</h3><small>World time · ${esc(data.world.timezone||"UTC")}</small>${history||empty("No recorded sleep yet.")}</div>`);
 }
 const siteOptions=()=>data.world.locations.filter(l=>!ancestry(data.world.locations,l.id).some(a=>a.vehicle||a.home_owner));
 const homeButton=n=>button(n.home?"View home":n.proposal?"Review proposal":"Design home","home",n.id,n.proposal?"primary":"");
@@ -1363,7 +1483,7 @@ function npcEditor(n={}){
     ${details("Permanent memories · "+(n.permanent?.length||0),'<small>Only administrators can change these memories.</small><div class="stack" id="permanent"></div><button type="button">+ Add memory</button>')}
     ${details("Important memories","<small>Up to five notes per person.</small>"+(people.length?'<div class="stack" id="important"></div><button type="button">+ Add note</button>':"Add another person first."))}
     ${details("Memory archive · "+(n.archive?.length||0),(n.archive||[]).map(m=>`<div><small>${esc(when(m.time))} · ${esc(m.kind||"Memory")}</small><p>${esc(m.text)}</p></div>`).join("")||"No archived memories.")}
-    ${details("Sleep during travel",check("wakeable","Can be woken aboard a vehicle",n.wakeable)+locationSelect(data.world.locations.filter(l=>ancestry(data.world.locations,l.id).some(a=>a.vehicle)),n.berth,"Current position","berth","Preferred berth"))}
+    ${details("Sleep during travel",check("wakeable","Accept wake requests while in transit",n.wakeable)+locationSelect(data.world.locations.filter(l=>ancestry(data.world.locations,l.id).some(a=>a.vehicle)),n.berth,"Current position","berth","Preferred berth"))}
     ${details("Acquired memories · "+(n.memories?.length||0),memories?`<small>Clear the text to remove a memory when saving.</small>${memories}`:empty("No acquired memories yet."))}
     ${details("Relationships",relations||empty("Add another character or user to create relationships."))}
     ${details("Inventory",inventory(n.inventory,n.id))}
@@ -1393,7 +1513,7 @@ function npcEditor(n={}){
   };
 }
 async function command(cmd,id){
-  if(tab==="Characters"&&["appointments","memories","relationships","npc","home","move","condition"].includes(cmd)){
+  if(tab==="Characters"&&["appointments","memories","relationships","npc","home","move","condition","rhythm","daylight"].includes(cmd)){
     data=await request(base()+"state");
     if(id&&!npcById(id))return load();
   }
@@ -1425,6 +1545,8 @@ async function command(cmd,id){
       await request(base()+"reject",{id});
       modal.close();
       return load();
+    case "rhythm":return rhythmEditor(npcById(id));
+    case "daylight":return daylightEditor();
     case "condition":return showCondition(npcById(id));
     case "rest":case "sleep":case "rise":case "reflect":
       await request(base()+(cmd==="reflect"?"reflect":"condition"),{id,mode:cmd});
@@ -1566,6 +1688,11 @@ async function save(form){
       throw Error("The world changed while you were editing. Copy your changes and refresh.");
     }
   }
+  if(kind==="rhythm"){
+    body.awake_hours=Number(body.awake_hours);
+    body.sleep_hours=Number(body.sleep_hours);
+  }
+  if(kind==="daylight")body.twilight=Number(body.twilight);
   if(kind==="providers")body=routingPayload(fd,data.providers);
   if(kind==="password"&&!canLeave())return;
   if(kind==="propose")return generateHome(body.id,body.parent);

@@ -494,6 +494,7 @@ function sceneDetails(){
   }
   if(w.speed&&w.speed!==1)info.append(el("p","World clock · "+w.speed+"× real time"));
   if(w.timezone)info.append(el("small",[localTime(w.local_time),w.timezone].filter(Boolean).join(" · ")));
+  if(w.sky)info.append(el("p",skyLabel(w.sky)+" · Sunrise "+w.sky.sunrise+" · Sunset "+w.sky.sunset));
   info.append(el("h3","Happening now"));
   if(!events.length)info.append(el("p","No events are underway."));
   for(const event of events){
@@ -562,6 +563,9 @@ function drawTravel(){
     $("journeys").append(line);
   }
 }
+function skyLabel(sky){
+  return {dawn:"Dawn",day:"Day",dusk:"Dusk",night:"Night"}[sky?.phase]||"";
+}
 function drawScene(s){
   const w=data.world||{};
   $("scene").hidden=!w.name;
@@ -569,7 +573,7 @@ function drawScene(s){
   const {title,place,events}=scene(s);
   const detail=place?.environment||w.environment;
   const localEvent=events.find(e=>!e.location||e.location===place?.id);
-  const line=[s?breadcrumb(place)||title:title,w.local_time?.slice(11,16),localEvent?.name||detail].filter(Boolean).join(" · ");
+  const line=[skyLabel(w.sky),w.sky?.local||w.local_time?.slice(11,16),s?breadcrumb(place)||title:title,localEvent?.name||detail].filter(Boolean).join(" · ");
   const label=events.length?events.length+(events.length===1?" event":" events")+" ↗":"Scene details ↗";
   const preview=s?$("currentScene"):$("preview");
   if(changed(preview.id,[line,label])){
@@ -617,7 +621,7 @@ function drawRoster(){
       const bottom=el("div");
       const status=n.sleeping?"Sleeping":n.resting?"Resting":n.busy?"Busy":"Available";
       bottom.append(el("span",status,n.sleeping?"asleep":n.busy?"busy":"free"));
-      if(n.can_wake&&data.user)bottom.append(button("Wake",()=>post("/wake",{id:n.id})));
+      if(n.can_wake&&data.user)bottom.append(button("Ask to wake",()=>post("/wake",{id:n.id})));
       bottom.append(button("Character sheet ↗",()=>sheet(n)));
       card.append(select,bottom);container.append(card);
     }
