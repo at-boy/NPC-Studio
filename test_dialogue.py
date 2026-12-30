@@ -3,7 +3,7 @@ import server
 from test_studio import client, root, W, wait
 
 
-@pytest.mark.parametrize("reason,turns", [("leave", 5), ("limit", 6), ("rest", 3)])
+@pytest.mark.parametrize("reason,turns", [("leave", 5), ("leave", 8), ("rest", 3)])
 def test_alternation(client, monkeypatch, reason, turns):
     seen = []
     world = server.worlds["default"]["world"]
@@ -26,7 +26,7 @@ def test_alternation(client, monkeypatch, reason, turns):
     sid=client.post(W+"/admin/think",json={}).json()["id"]
     s=wait(client,sid)
     assert s["status"]=="ended" and not s["error"]
-    assert s["round"]==turns
+    assert s["round"]==turns and s["max_rounds"]==0
     for i,(name,history) in enumerate(seen):
         assert name==("Mira Vale" if i%2==0 else "Rowan Flint")
         assert history==[str(x+1) for x in range(i)]

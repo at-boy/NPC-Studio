@@ -30,6 +30,25 @@ def choose(d, excluded=()):
     return list(selected.values())[:3]
 
 
+def reply_due(d, s):
+    """Dialogue has no end turn. Each speaker gets one opportunity per trial instant."""
+    return (s["status"] == "open" and s.get("reply_to") in s["active"]
+            and s.get("dialogue_turns", {}).get(s["reply_to"]) != d["world"]["clock_world"])
+
+
+async def resume_dialogues(d, api):
+    # Active speakers remain occupied while the world clock advances. Each
+    # exchange returns control once both speakers have had a chance to act.
+    pending = [s for s in d["sessions"].values() if reply_due(d, s)]
+    for i in range(0, len(pending), 3):
+        jobs = []
+        for s in pending[i:i+3]:
+            if reply_due(d, s) and s["id"] not in api.tasks:
+                api.launch(d["world"]["id"], s, True)
+                jobs.append(api.tasks[s["id"]])
+        await asyncio.gather(*jobs)
+
+
 async def settle(d, api):
     waiting = [
         p
@@ -79,6 +98,7 @@ async def run(d, api):
         api.save(d)
         while e["hours"] < e["duration"]:
             await settle(d, api)
+            await resume_dialogues(d, api)
             half = e["step"] == 0.5
             if half and e["hours"]:
                 while actors := choose(d, spent(d)):
