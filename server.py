@@ -807,6 +807,67 @@ def log_summary(wid, row):
     return dict(row, **exchange_summary(path, LAB))
 
 
+def character_board(d):
+    """Report observable activity without sending transcripts, portraits or model logs."""
+    roster = d["npcs"]
+    sessions = {key: s for s in d["sessions"].values() if s["status"] == "open"
+                for key in s["active"]}
+    latest = {}
+    for event in reversed(d.get("timeline", [])):
+        key = event.get("npc")
+        if key in roster and key not in latest:
+            latest[key] = {k: event[k] for k in ("at", "summary", "failed") if k in event}
+            if len(latest) == len(roster):
+                break
+
+    def current(key, n):
+        state = n.get("condition", {}).get("state")
+        if key in reviews:
+            return "Reflecting during sleep" if state == "sleeping" else "Designing a home"
+        if n.get("status") == "draft":
+            return "Draft"
+        if key in d.get("_remembering", ()):
+            return "Updating memories"
+        if state in ("sleeping", "resting"):
+            return state.capitalize()
+        s = sessions.get(key)
+        if not s:
+            return "Idle"
+        if s.get("ambient"):
+            return "Deciding what to do" if s["id"] in tasks else "Waiting for a turn"
+        peers = [person(d, i)["name"] for i in s["active"] + s["players"]
+                 if i != key and person(d, i)]
+        if quest_links.waiting(d, s, key):
+            return "Waiting for a quest response"
+        if s["id"] in tasks:
+            verb = "Listening to" if s.get("reply_to", key) != key else "Preparing a reply to"
+        else:
+            verb = "In conversation with"
+        return verb + " " + ", ".join(peers) if peers else "In public chat"
+
+    counts = {key: sum(n.get("inventory", {}).values()) for key, n in roster.items()}
+    for item in d.get("items", {}):
+        root = list(goods._chain(d["items"], item))[-1]["holder"]
+        if root.startswith("person:") and root[7:] in counts:
+            counts[root[7:]] += 1
+    w = d["world"]
+    return dict(at=activity.local(w), trial=w.get("experiment", {}).get("status"),
+                rows=[dict(id=k, name=n["name"], status=n.get("status"),
+                           current=current(k, n), last=latest.get(k),
+                           location=activity.place(w, n.get("location", "")),
+                           condition=n.get("condition", {}), inventory=counts[k],
+                           appointments=len(n.get("schedule", [])),
+                           memories=len(n.get("memories", [])),
+                           relationships=len(n.get("relationships", {})))
+                      for k, n in roster.items()])
+
+
+@app.get(A + "/characters")
+async def character_status(wid: str, req: Request):
+    auth(req)
+    return character_board(worlds_for_login(wid))
+
+
 @app.get(A + "/state")
 async def manage(wid: str, req: Request):
     auth(req)
@@ -815,6 +876,7 @@ async def manage(wid: str, req: Request):
     return dict(
         world=d["world"],
         timeline=d.get("timeline", []),
+        character_board=character_board(d),
         grant_enabled=not LAB or (PLAY and d["world"]["experiment"]["status"]=="running" and d["world"]["experiment"]["hours"] < d["world"]["experiment"]["duration"]),
         trial_mode=LAB,
         quests=quests.admin(d),

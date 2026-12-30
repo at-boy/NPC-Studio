@@ -71,6 +71,11 @@ async function guard(fn){
 }
 async function load(poll=false){
   const mark=++serial;
+  if(poll&&tab==="Characters"&&$("#body")?.refresh){
+    const board=await request(base()+"characters");
+    if(mark===serial&&!modal.open)return $("#body").refresh(board);
+    return;
+  }
   const list=poll?worlds:await request(prefix+"worlds");
   if(mark!==serial)return;
   if(!list.some(w=>w.id===wid))wid=list[0].id;
@@ -553,6 +558,72 @@ function questBoard(body){
   draw();
 }
 
+function characterBoard(body){
+  const key="npc-studio.characters."+wid;
+  const ids=data.npcs.map(n=>n.id);
+  let picked=new Set();
+  try{
+    const saved=JSON.parse(localStorage.getItem(key));
+    if(Array.isArray(saved))picked=new Set(saved.filter(id=>ids.includes(id)));
+  }catch{}
+  body.innerHTML=`<section class="card character-filter">
+    <div class="row"><strong id="visible-count"></strong><small id="live-clock"></small></div>
+    <div class="inline" role="group" aria-label="Show characters">
+      <button type="button" value="">All characters</button>
+      ${data.npcs.map(n=>`<button type="button" value="${esc(n.id)}">${esc(n.name)}</button>`).join("")}
+    </div></section>
+    <div class="cards" id="resident-cards">${data.npcs.map(n=>`<article class="card stack">
+      <div class="row"><img alt="" src="${esc(n.portrait||"/static/portraits/1.svg")}"><span class="tag"></span></div>
+      <div><h2>${button(n.name,"actorHistory",n.id,"character-name")}</h2><p class="hint">${esc(n.description)}</p></div>
+      <div class="current-activity"><strong></strong><span></span><small></small></div>
+      ${characterLinks(n)}
+      ${button("Action history","actorHistory",n.id)}
+      <div class="inline">${button("Edit character","npc",n.id)}${homeButton(n)}${n.status==="draft"?"":button("Move","move",n.id)+button("Condition","condition",n.id)}</div>
+      <small class="vitals"></small></article>`).join("")||empty("Create a character to begin your world.")}</div>`;
+  const cards=[...body.querySelectorAll("#resident-cards article")];
+  const buttons=[...body.querySelectorAll(".character-filter button")];
+  function filter(){
+    buttons.forEach(b=>b.setAttribute("aria-pressed",b.value?picked.has(b.value):!picked.size));
+    cards.forEach((card,i)=>card.hidden=!!picked.size&&!picked.has(ids[i]));
+    $("#visible-count").textContent="Showing "+(picked.size||ids.length)+" of "+ids.length;
+  }
+  for(const b of buttons)b.onclick=()=>{
+    if(!b.value)picked.clear();
+    else if(!picked.delete(b.value))picked.add(b.value);
+    try{localStorage.setItem(key,JSON.stringify([...picked]))}catch{}
+    filter();
+  };
+  filter();
+  body.refresh=board=>{
+    if(board.rows.length!==ids.length||board.rows.some((r,i)=>{
+      const n=data.npcs[i];
+      return r.id!==n.id||r.name!==n.name||r.status!==n.status;
+    }))return load();
+    $("#live-clock").textContent="World time · "+stamp(board.at)+" · "+(board.trial||"Live");
+    board.rows.forEach((r,i)=>{
+      const card=cards[i],n=data.npcs[i],last=r.last;
+      const signature=JSON.stringify(r);
+      if(card.signature===signature)return;
+      card.signature=signature;
+      const badge=card.querySelector(".tag");
+      badge.textContent=r.current;
+      badge.classList.toggle("busy",!["Idle","Draft","Resting","Sleeping"].includes(r.current));
+      card.querySelector(".current-activity strong").textContent=r.location;
+      card.querySelector(".current-activity span").textContent=last?
+        (last.failed?"Last attempt failed · ":"Last action · ")+last.summary:"No action recorded yet";
+      card.querySelector(".current-activity small").textContent=last?stamp(last.at):"";
+      card.querySelector(".vitals").textContent=n.status==="draft"?"Approve a home to release this character.":conditionLine(r);
+      card.querySelectorAll(".character-links button").forEach((btn,j)=>{
+        const label=["Appointments","Memories","Relationships","Inventory"][j];
+        const count=r[label.toLowerCase()];
+        btn.querySelector("strong").textContent=count;
+        btn.setAttribute("aria-label",r.name+" · "+label+" · "+count);
+      });
+    });
+  };
+  body.refresh(data.character_board);
+}
+
 function render(){
   const titles={
     Quests:!data.trial_mode||data.grant_enabled?button("+ New quest","quest","","primary"):"",
@@ -565,14 +636,7 @@ function render(){
   page.innerHTML=`<div class="head"><h1>${esc(tab)}</h1>${titles[tab]||""}</div><div id="body" class="stack"></div>`;
   const body=$("#body");
   if(tab==="Characters"){
-    body.innerHTML=`<div class="cards">${data.npcs.map(n=>`<article class="card stack">
-      <div class="row"><img alt="" src="${esc(n.portrait||"/static/portraits/1.svg")}"><span class="tag ${n.busy?"busy":""}">${n.status==="draft"?"Draft":n.busy?"Busy":"Released"}</span></div>
-      <div><h2>${button(n.name,"actorHistory",n.id,"character-name")}</h2><p class="hint">${esc(n.description)}</p></div>
-      <small>${esc(where(n.location))}</small>
-      ${characterLinks(n)}
-      ${button("Action history","actorHistory",n.id)}
-      <div class="inline">${button("Edit character","npc",n.id)}${homeButton(n)}${n.status==="draft"?"":button("Move","move",n.id)+button("Condition","condition",n.id)}</div>
-      <small>${n.status==="draft"?"Approve a home to release this character.":esc(conditionLine(n))}</small></article>`).join("")||empty("Create a character to begin your world.")}</div>`;
+    characterBoard(body);
   }else if(tab==="Quests"){
     questBoard(body);
   }else if(tab==="Homes"){
@@ -1329,6 +1393,10 @@ function npcEditor(n={}){
   };
 }
 async function command(cmd,id){
+  if(tab==="Characters"&&["appointments","memories","relationships","npc","home","move","condition"].includes(cmd)){
+    data=await request(base()+"state");
+    if(id&&!npcById(id))return load();
+  }
   switch(cmd){
     case "quest":return editQuest();
     case "actorHistory":{
@@ -1612,7 +1680,7 @@ $("#logout").onclick=()=>guard(async()=>{
 let polling=false;
 setInterval(async()=>{
   if(polling||working||studio.hidden||modal.open||document.hidden)return;
-  if(tab!=="Users"&&tab!=="Quests"&&tab!=="Activity"&&tab!=="Chats"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
+  if(tab!=="Characters"&&tab!=="Users"&&tab!=="Quests"&&tab!=="Activity"&&tab!=="Chats"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
   polling=true;
   try{await load(true)}catch(err){toast(err.message,true)}finally{polling=false}
 },1800);

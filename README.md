@@ -259,3 +259,7 @@ In [Admin settings](/admin#settings), choose **Model routing**. This configurati
 - **App defaults and NPC overrides** keeps the original provider behavior with LLAMA_URL and OLLAMA_URL. Existing installations start in this mode.
 
 Optional fallback in split mode retries eligible availability failures once on the other server before output begins. Enable it only if both servers may receive those prompts. No scripted NPC choice replaces a failed model call. [Model logs](/admin#logs) show backend statistics and individual attempts, including failed attempts. Older records retain their original metadata.
+
+## Live character overview
+
+Admin → Characters refreshes activity about every two seconds while the page is visible and no dialog is open. Pick one or more names to follow, or choose **All characters**. The browser remembers selections separately for each world. The status shows current work or rest. The last action and its in-world timestamp come from the activity history, with failed attempts marked separately. Select a character name for the full history.

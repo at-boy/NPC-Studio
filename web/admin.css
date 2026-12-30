@@ -149,3 +149,10 @@ dialog input[type=datetime-local]{min-width:0}
 .routing .actions small{margin-right:auto}
 #log-summary{display:grid;grid-template-columns:minmax(0,1fr);gap:22px}
 #log-list .inline small{min-width:0}
+
+.character-filter .inline{margin-top:12px;gap:7px}
+.character-filter button{border-radius:24px;padding:9px 14px;overflow-wrap:anywhere}
+.character-filter button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
+#resident-cards .tag{max-width:100%;overflow-wrap:anywhere;line-height:1.45}
+.current-activity{display:grid;align-content:start;gap:4px;padding:12px 14px;background:var(--paper);border-radius:9px;font-size:14px}
+.current-activity strong{color:var(--red)}
