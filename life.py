@@ -364,11 +364,12 @@ def apply(d, p, s, op, target, choice):
         if (result.get("comfort") and p["condition"]["state"] == "awake"
                 and sleep.profile(p)["kind"] != "sleepless"):
             sleep.begin(w, p, "rest", result["comfort"])
-        content = (
-            result.get("message", "")
-            + "\n"
-            + "\n".join(f"{e['name']}: {e['text']}" for e in result.get("entries", []))
-        )
+        content = "\n".join([
+            result.get("message", ""),
+            *("Quest offered: " + title for title in result.get("offers", [])),
+            *(f"{f['topic']}: {f['text']}" for f in result.get("learned", [])),
+            *(f"{e['name']}: {e['text']}" for e in result.get("entries", [])),
+        ])
         p["observation"] = dict(
             text=content[:3500], group=[*s["players"], *s["active"]]
         )

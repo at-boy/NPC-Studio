@@ -36,10 +36,46 @@ def _type(d, key):
     return next((t for t in d["world"]["objects"] if t["id"] == key), None)
 
 
+ARTIFACT_STEPS = {"read", "locate", "document", "deliver_document", "publish", "examine"}
+
+
+def _artifact_step(d, raw, assignee, issuer):
+    require(issuer == "admin", "Use an authorized document objective", 403)
+    kind = raw["kind"]
+    key = text(raw.get("item"), 80, True)
+    item = d["items"].get(key)
+    obj = _type(d, item["type"]) if item else None
+    require(obj and not obj.get("consumable"), "Choose a permanent object instance")
+    if kind not in ("locate", "examine"):
+        require(obj.get("writable"), "Choose a readable object")
+    step = dict(kind=kind, item=key)
+    if kind in ("document", "publish"):
+        key = text(raw.get("fact"), 80, True)
+        f = lore._facts(d).get(key)
+        require(f and not f.get("archived"), "Choose an active account")
+        step.update(fact=key, topic=f["topic"])
+    if kind == "publish":
+        target = text(raw.get("target"), 80)
+        require(_place(d, target) and item["visibility"] == "visible",
+                "Choose a visible document and an existing destination")
+        require(obj.get("portable", True) or item["holder"] == "place:" + target,
+                "This fixture cannot be moved to that destination")
+        step["target"] = target
+    if kind == "deliver_document":
+        target = text(raw.get("target"), 80, True)
+        require(person(d, target) and target != assignee, "Choose another existing character")
+        require(obj.get("portable", True) and obj.get("tradeable", True),
+                "Choose a transferable document")
+        step["target"] = target
+    return step
+
+
 def _step(d, raw, assignee, issuer):
     require(isinstance(raw, dict))
     kind = raw.get("kind")
     require(isinstance(kind,str),"Choose an objective")
+    if kind in ARTIFACT_STEPS:
+        return _artifact_step(d, raw, assignee, issuer)
     if kind in lore.KINDS or kind=="recruit":
         require(issuer=="admin","Use an authorized social objective",403)
         if kind=="recruit":
@@ -335,6 +371,14 @@ def _carried(d, p, key):
 def _state_met(d, p, step):
     if step["kind"] in lore.KINDS:
         return lore.met(d,p["id"],step)
+    if step["kind"] == "locate":
+        return any(x["id"] == step["item"] for x in goods.visible(d, p))
+    if step["kind"] in ("read", "examine", "document", "publish"):
+        return any(e["kind"] == step["kind"] and e["actor"] == p["id"]
+                   and e.get("item") == step["item"]
+                   and ("fact" not in step or e["fact"] == step["fact"])
+                   and ("target" not in step or e["target"] == "place:" + step["target"])
+                   for e in lore._events(d))
     if step["kind"]=="recruit":
         c=commissions.catalogue(d).get(step["commission"])
         return bool(c and c["giver"]==p["id"] and sum("accepted_at" in q
@@ -357,6 +401,14 @@ def _credit(d, p, step, event):
     if not isinstance(key, str):
         return 0
     instance = d["items"].get(key)
+    if step["kind"] == "deliver_document":
+        if not instance or key != step["item"]:
+            return 0
+        if not instance["entries"] and not any(
+                link["kind"] == "read" and link["item"] == key
+                and (link.get("facts") or link.get("commissions"))
+                for link in d["world"].get("discoveries", [])):
+            return 0
     if step["item"] not in (key, instance["type"] if instance else None):
         return 0
     if target.startswith("place:"):
@@ -408,7 +460,7 @@ def _advance(d, q, events, contributor=None):
         step = q["steps"][q["index"]]
         kind = step["kind"]
         evidence = None
-        if kind in ("message", "deliver"):
+        if kind in ("message", "deliver", "deliver_document"):
             target = step["target"]
             if kind == "deliver" and target.startswith("place:"):
                 remaining = [k for k in step.get("placed", [])
@@ -500,13 +552,13 @@ def visible(d, actor):
 
 def _warnings(d, q):
     for actor in (q["assignee"], q["issuer"]):
-        if actor != "admin" and not person(d, actor):
+        if actor not in ("admin", "discovery") and not person(d, actor):
             yield "Missing character " + actor
     for i, step in enumerate(q["steps"][q["index"]:], q["index"] + 1):
         prefix = f"Step {i} · "
         target = step.get("target")
         if target:
-            if step["kind"] == "visit" or target.startswith("place:"):
+            if step["kind"] in ("visit", "publish") or target.startswith("place:"):
                 place = target.removeprefix("place:")
                 if not _place(d, place):
                     yield prefix + "Missing location " + place

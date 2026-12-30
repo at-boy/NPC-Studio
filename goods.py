@@ -1,5 +1,6 @@
 """Individual props and containers, separate from the fungible inventory ledger."""
 
+import lore
 from domain import stack_ids, person, receipt, require, text
 from store import now, uid
 
@@ -267,6 +268,10 @@ def options(d, p):
                     if q["inventory"].get(key, 0) < 10**9:
                         add(f"Give 1 {t['name']} to {q['name']}", "give_stack", key, q["id"])
 
+    accounts = lore.recordable(d, p) if any(x["writable"] for x in rows) else []
+    linked = {link["item"] for link in d["world"].get("discoveries", [])}
+    for collection in (d.get("quests", {}).values(), d["world"].get("commissions", [])):
+        linked.update(step.get("item") for record in collection for step in record["steps"])
     for x in rows:
         key = x["id"]
         title = _title(x)
@@ -279,6 +284,8 @@ def options(d, p):
         mine = key in controlled
         empty = key not in occupied
         add("Inspect " + title, "inspect", key)
+        if not x["consumable"]:
+            add("Examine " + title, "examine", key)
         if x["container"]:
             if x["open"]:
                 add("Search inside " + title, "search", key)
@@ -288,6 +295,11 @@ def options(d, p):
         if x["writable"]:
             add("Read " + title, "read", key)
             if mine:
+                written = {e.get("fact"): set(e.get("origins", [])) for e in raw["entries"]
+                           if e["author"] == p["id"]}
+                for fact, topic, roots in accounts:
+                    if roots - written.get(fact, set()):
+                        add("Document " + topic[:100] + " in " + title, "document", key, fact)
                 op = "append" if raw["entries"] else "write"
                 add(("Append to " if op == "append" else "Write in ") + title, op, key)
         if not x["consumable"] or (mine and held and empty and not x["unique"]):
@@ -310,6 +322,7 @@ def options(d, p):
         if (
             empty
             and not x["unique"]
+            and key not in linked
             and not raw["entries"]
             and not x["title"]
             and x["visibility"] == "visible"
@@ -394,11 +407,18 @@ def act(d, p, b):
         result["message"] = title + (
             " — " + kind["description"] if kind["description"] else ""
         )
-    elif op == "read":
-        result["entries"] = [dict(e) for e in item["entries"]]
-        result["message"] = (
-            f"Read {title}." if item["entries"] else f"{title} is blank."
-        )
+    elif op in ("read", "examine"):
+        lore.discover(d, p, item, op, result)
+        if op == "read":
+            result["entries"] = [{k: entry[k] for k in ("author", "name", "text", "time")}
+                                 for entry in item["entries"]]
+            result["message"] = (f"Read {title}." if item["entries"] or result.get("learned")
+                                 or result.get("offers") else f"{title} is blank.")
+        else:
+            result["message"] = f"Examined {title}. " + kind.get("description", "")
+    elif op == "document":
+        lore.document(d, p, item, target)
+        result["message"] = f"Recorded account in {title}."
     elif op in ("write", "append"):
         item["entries"].append(_entry(p, b.get("text")))
         result["message"] = f"Wrote in {title}."
@@ -424,6 +444,7 @@ def act(d, p, b):
             result["message"] = f"Picked up {title}."
         elif op == "place":
             item["holder"] = place
+            lore.publish(d, p, item)
             result["message"] = f"Placed {title} here."
         elif op == "store":
             item["holder"] = "item:" + target

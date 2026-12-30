@@ -27,10 +27,79 @@ def _origins(d, actor, sender=None):
         if actor in f["sources"]:
             origins[f["id"]].add(actor)
     for e in _events(d):
+        if (sender is None and e["kind"] in ("read", "examine")
+                and e["actor"] == actor and e.get("fact")):
+            origins[e["fact"]].update(e["origins"])
         if (e["kind"] == "share" and e["target"] == actor
                 and (sender is None or e["actor"] == sender)):
             origins[e["fact"]].update(e["origins"])
     return origins
+
+
+def _artifact_event(d, actor, item, kind, fact="", origins=(), target=""):
+    d["world"].setdefault("lore_events", []).append(
+        dict(id=uid(), time=now(), actor=actor, item=item["id"], kind=kind,
+             fact=fact, origins=sorted(origins), target=target, other="", session=""))
+
+
+def recordable(d, p):
+    """Private NPCs must never expose an acquired account via a writing menu."""
+    actor = p["id"]
+    roots = _origins(d, actor, "" if p.get("private") else None)
+    return [(f["id"], f["topic"], roots[f["id"]]) for f in _facts(d).values()
+            if roots.get(f["id"]) and not f.get("archived")]
+
+
+def document(d, p, item, key):
+    """Copy the authoritative text and only the writer's actual information roots."""
+    f = _facts(d)[key]
+    roots = next(origins for k, _, origins in recordable(d, p) if k == key)
+    item["entries"].append(dict(author=p["id"], name=p["name"], time=now(),
+                                text=f["text"], fact=key, origins=sorted(roots)))
+    _artifact_event(d, p["id"], item, "document", key, roots)
+    publish(d, p, item)
+
+
+def publish(d, p, item):
+    """Placement or posting is a publication only when other visitors can read it."""
+    place = "place:" + p.get("location", "")
+    if item["holder"] != place or item["visibility"] != "visible":
+        return
+    for entry in item["entries"]:
+        if entry.get("fact") and entry["author"] == p["id"]:
+            _artifact_event(d, p["id"], item, "publish", entry["fact"], entry["origins"], place)
+
+
+def discover(d, p, item, kind, result):
+    """Only call after revalidating the selected operation against the current scene."""
+    import commissions
+
+    actor = p["id"]
+    catalog = _facts(d)
+    roots = defaultdict(set)
+    offers = []
+    for link in d["world"].get("discoveries", []):
+        if link["item"] == item["id"] and link["kind"] == kind:
+            for key in link.get("facts", []):
+                roots[key].add("item:" + item["id"])
+            offers.extend(link.get("commissions", []))
+    if kind == "read":
+        for entry in item["entries"]:
+            key = entry.get("fact")
+            if key and catalog.get(key, {}).get("text") == entry.get("text"):
+                roots[key].update(entry["origins"])
+    for key, sources in roots.items():
+        fact = catalog.get(key)
+        if not fact or fact.get("archived") or not sources:
+            continue
+        _artifact_event(d, actor, item, kind, key, sources)
+        result.setdefault("learned", []).append(dict(topic=fact["topic"], text=fact["text"]))
+    if not result.get("learned"):
+        _artifact_event(d, actor, item, kind)
+    for key in dict.fromkeys(offers):
+        quest = commissions.discover(d, actor, key, item["id"], kind)
+        if quest:
+            result.setdefault("offers", []).append(quest["title"])
 
 
 def _stances(d, actor):
@@ -77,7 +146,8 @@ def validate_step(d, raw, assignee):
     step = dict(kind=kind)
     if kind != "introduce":
         key = text(raw.get("fact"), 80, True)
-        require(key in _facts(d), "Unknown account")
+        fact = _facts(d).get(key)
+        require(fact and not fact.get("archived"), "Unknown or archived account")
         step["fact"] = key
     if kind in ("introduce", "inform", "report"):
         target = text(raw.get("target"), 80, True)
@@ -136,7 +206,7 @@ def _present(d, s):
 def _focus(d, actor):
     return [q["steps"][q["index"]] for q in d.get("quests", {}).values()
             if q["status"] == "active" and q["assignee"] == actor
-            and q["index"] < len(q["steps"]) and q["steps"][q["index"]]["kind"] in KINDS]
+            and q["index"] < len(q["steps"]) and q["steps"][q["index"]]["kind"] in KINDS | {"document", "publish"}]
 
 
 def _rotate(rows, index):
@@ -157,7 +227,7 @@ def _view(d, actor, session):
     partner = next(iter(members - {actor})) if pair else None
     private = p.get("private")
     alone = session.get("ambient") and present == {actor}
-    catalog = _facts(d)
+    catalog = {k: f for k, f in _facts(d).items() if not f.get("archived")}
     cursor = p.get("quest_cursor", 0)
     menu = []
     full = actor in d["users"]
@@ -183,7 +253,7 @@ def _view(d, actor, session):
     if not catalog:
         return menu, {}
     # Do not expose a privacy-restricted character's learned accounts to a new audience.
-    own = {r["id"]: r for r in known(d, actor)}
+    own = {r["id"]: r for r in known(d, actor) if r["id"] in catalog}
     if private and not alone:
         permitted = _origins(d, actor, partner or "")
         own = {k: dict(v, conflicts=[], stance="undecided", origins=len(permitted[k]))
