@@ -259,3 +259,7 @@ body.locked{background:radial-gradient(ellipse at top,#304d63,#142233 80%);overf
 #gate a,#accountStatus{color:var(--wine);padding:0}
 #accountStatus:empty{display:none}
 #activeWorld{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.tools .writing{display:grid;min-width:0;width:100%;gap:8px;overflow-wrap:anywhere}
+.tools .writing select{width:100%;max-width:100%;min-width:0}
+.tools .writing label{min-width:0}

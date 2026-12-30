@@ -54,3 +54,92 @@ test("player step labels never reveal answers or secret IDs",()=>{
  }
  assert.equal(q.stepLabel({kind:"recruit",commission:"SECRET",topic:"The bell"},o),"Recruit for The bell");
 });
+
+function editors(){
+  class Element{
+    constructor(tag){this.tag=tag;this.children=[];this.value=""}
+    append(...children){
+      for(const child of children){
+        if(!this.children.length&&this.tag==="select")this.value=child.value;
+        child.parentNode=this;this.children.push(child);
+      }
+    }
+    replaceChildren(){this.children=[];this.value=""}
+    setAttribute(k,v){this[k]=v}
+    all(){return [this,...this.children.flatMap(c=>c.all())]}
+    field(label){return this.all().find(e=>e.tag==="label"&&e.textContent===label).children[0]}
+    click(text){this.all().find(e=>e.tag==="button"&&e.textContent===text).onclick()}
+    boxes(){return this.all().filter(e=>e.type==="checkbox")}
+  }
+  return vm.runInNewContext(code("quests")+"\n"+code("investigation")+";({QuestBook,Investigation})",{
+    document:{createElement:t=>new Element(t)},Option:class extends Element{
+      constructor(n,v){super("option");this.value=v;this.textContent=n}
+    }
+  });
+}
+const options={
+  facts:investigation.facts,commissions:[{id:"job",giver:"discovery",title:"Read the diary"}],
+  people:[{id:"a",name:"Dara",kind:"npc"},{id:"b",name:"Ewan",kind:"npc"}],
+  places:[{id:"",name:"Town square"}],items:[{id:"book",name:"Diary"}],
+  copies:[{id:"book",name:"Diary",writable:true},{id:"wagon",name:"Cart",writable:false}],
+  discoveries:[{item:"book",kind:"read",facts:["f"],commissions:["job"]}]
+};
+const plain=value=>JSON.parse(JSON.stringify(value));
+test("knowledge creation distinguishes sources and people told, edits preserve source identity",()=>{
+  const {Investigation}=editors();
+  let saved;
+  const form=Investigation.claimEditor(options,null,b=>saved=b);
+  form.field("Topic").value="Price";form.field("Account").value="Ten coins";
+  form.click("Create knowledge");
+  assert.deepEqual(plain(saved),{topic:"Price",text:"Ten coins",importance:"normal",conflict:"",sources:[],initial:[]});
+  const [a,b,c,d]=form.boxes();
+  assert.ok(c.disabled&&d.disabled);
+  a.checked=true;a.onchange();d.checked=true;
+  assert.ok(c.disabled&&!d.disabled);
+  form.click("Create knowledge");
+  assert.deepEqual(plain(saved.sources),["a"]);assert.deepEqual(plain(saved.initial),["b"]);
+  const edit=Investigation.claimEditor(options,options.facts[0],b=>saved=b);
+  edit.field("Account").value="A ferryman";edit.click("Save changes");
+  assert.equal(saved.id,"f");assert.equal(saved.text,"A ferryman");
+  assert.ok(!("sources" in saved)&&!("initial" in saved));
+});
+test("discovery links load existing selections and stay scoped to the copy and action",()=>{
+  const {Investigation}=editors();
+  let saved;
+  const form=Investigation.discoveryEditor(options,null,b=>saved=b);
+  form.click("Save discovery links");
+  assert.deepEqual(plain(saved),options.discoveries[0]);
+  const kind=form.field("Discovery action");
+  kind.value="examine";kind.onchange();
+  form.click("Save discovery links");
+  assert.deepEqual(plain(saved),{item:"book",kind:"examine",facts:[],commissions:[]});
+  const item=form.field("Specific object");
+  item.value="wagon";item.onchange();
+  assert.equal(kind.children.length,1);
+  form.boxes()[1].checked=true;
+  form.click("Save discovery links");
+  assert.deepEqual(plain(saved),{item:"wagon",kind:"examine",facts:["g"],commissions:[]});
+});
+test("document quests round-trip all step kinds without exposing answers",()=>{
+  const {QuestBook}=editors();
+  const steps=[{kind:"read",item:"book"},{kind:"locate",item:"wagon"},{kind:"examine",item:"wagon"},
+    {kind:"document",item:"book",fact:"f"},{kind:"publish",item:"book",target:"",fact:"f"},
+    {kind:"deliver_document",item:"book",target:"b"}];
+  let result;
+  const form=QuestBook.editor(options,true,b=>result=b,{title:"New quest",steps});
+  form.click("Create quest");
+  assert.deepEqual(plain(result.steps),steps);
+  for(const s of steps)assert.doesNotMatch(QuestBook.stepLabel(s,options),/traveller|undefined/);
+  assert.match(QuestBook.stepLabel(steps[4],options),/Town square/);
+});
+test("discovery commissions hide NPC duties and keep acceptance voluntary",()=>{
+  const {QuestBook}=editors();
+  let result;
+  const form=QuestBook.editor({...options,keepers:options.people,hours:3},true,b=>result=b,null,true);
+  const giver=form.field("Quest giver");
+  form.field("Obligation to offer").value="yes";
+  giver.value="discovery";giver.onchange();
+  form.click("Create commission");
+  assert.equal(result.giver,"discovery");assert.equal(result.required,false);
+  assert.equal(result.policy,"first");
+});

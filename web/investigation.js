@@ -26,7 +26,9 @@ const Investigation=(()=>{
   const policies={first:"First to accept",individual:"Independent assignments",cooperative:"Shared progress"};
   function controls(box,o,field){
     const chain=field(box,"Quest chain (optional)");chain.maxLength=120;
-    const giver=field(box,"Quest giver",[...o.keepers,option("admin","Administrator")]);
+    const giver=field(box,"Quest giver",[...o.keepers,option("admin","Administrator"),option("discovery","Discovery · read or examine an object")]);
+    const hint=el("small","After saving, use Object discoveries to link this commission to one or more objects. Each finder can accept or decline.");
+    box.append(hint);
     const required=field(box,"Obligation to offer",[
       option("no","At the giver’s discretion"),option("yes","Required duty · NPC chooses when to offer")
     ]);
@@ -38,13 +40,14 @@ const Investigation=(()=>{
     const eligible=checklist(box,"Eligible recipients",people,
       "Leave unselected for anyone in the audience. Administrator assignments require selected recipients.");
     const qualification=field(box,"Knowledge required to qualify",[
-      option("","None"),...o.facts.map(f=>option(f.id,info(f)))
+      option("","None"),...o.facts.filter(f=>!f.archived).map(f=>option(f.id,info(f)))
     ]);
     function update(){
       const direct=giver.value==="admin";
       policy.disabled=direct;
       if(direct)policy.value="individual";
-      required.parentNode.hidden=direct;
+      hint.hidden=giver.value!=="discovery";
+      required.parentNode.hidden=direct||!hint.hidden;
       eligible.forEach((b,i)=>{
         b.disabled=b.value===giver.value||(audience.value!=="any"&&people[i].kind!==audience.value);
         b.parentNode.hidden=b.disabled;
@@ -65,7 +68,7 @@ const Investigation=(()=>{
     starts.value=Math.floor(o.hours*2)/2;expires.value=+starts.value+72;
     const prereq=o.commissions.length?checklist(box,"Prerequisites",
       o.commissions.map(c=>option(c.id,title(c))),"These commissions must be resolved first."):[];
-    return ()=>({chain:chain.value.trim(),giver:giver.value,required:giver.value!=="admin"&&required.value==="yes",
+    return ()=>({chain:chain.value.trim(),giver:giver.value,required:!required.parentNode.hidden&&required.value==="yes",
       audience:audience.value,qualification:qualification.value,eligible:checked(eligible),policy:policy.value,
       limit:Number(limit.value),starts:Number(starts.value),expires:Number(expires.value),requires:checked(prereq)});
   }
@@ -78,7 +81,7 @@ const Investigation=(()=>{
       (!scope||(scope==="unissued"?!c.issued.length:scope==="blockers"?c.blockers.length:c.status===scope)));
     if(section==="knowledge")return a.facts.filter(f=>
       (!actor||f.holders.includes(actor))&&includes(info(f))&&
-      (!scope||(scope==="conflicts"?f.conflict:scope==="source"?(actor?f.sources.includes(actor):f.sources.length):
+      (!scope||(scope==="archived"?f.archived:scope==="active"?!f.archived:scope==="conflicts"?f.conflict:scope==="source"?(actor?f.sources.includes(actor):f.sources.length):
         actor?a.beliefs[actor]?.[f.id]===scope:f.holders.some(id=>a.beliefs[id]?.[f.id]===scope))));
     return a.events.filter(e=>(!actor||[e.actor,e.target,e.other].includes(actor)||e.origins?.includes(actor))&&
       (!kind||e.kind===kind)&&(!fact||e.fact===fact)).reverse();
@@ -89,7 +92,93 @@ const Investigation=(()=>{
       outgoing:rows.filter(r=>r.requires.includes(c.id))
     };
   }
-  function mount(root,journal,create){
+  function claimEditor(o,f,save){
+    const box=el("div","","questbook");
+    function field(title,value,length){
+      const label=el("label",title),input=el(length>160?"textarea":"input");
+      input.maxLength=length;input.value=value||"";
+      label.append(input);box.append(label);return input;
+    }
+    const topic=field("Topic",f?.topic,160);
+    const text=field("Account",f?.text,1000);text.rows=4;
+    const label=el("label","Importance"),importance=el("select");
+    for(const level of ["low","normal","high"])importance.append(new Option(level,level));
+    importance.value=f?.importance||"normal";
+    label.append(importance);box.append(label);
+    const conflict=field("Conflict group (optional)",f?.conflict,120);
+    const groups=el("datalist");groups.id="claim-groups";
+    for(const key of new Set(o.facts.map(row=>row.conflict).filter(Boolean)))groups.append(new Option(key,key));
+    conflict.setAttribute("list",groups.id);
+    box.append(groups,el("small","Use the same group name to mark contradictory accounts. Characters see conflicts only when they know both accounts."));
+    let holders=()=>({id:f.id});
+    if(f){
+      box.append(el("small","Editing updates this account for everyone who knows it. Its original sources stay fixed. For a different account, create new knowledge."));
+    }else{
+      const sources=checklist(box,"Original sources",o.people,"Leave empty for knowledge that starts in an object. Link it under Object discoveries after saving.");
+      const initial=checklist(box,"Initially told",o.people,"These characters know the account from the original sources.");
+      function update(){
+        const roots=checked(sources);
+        initial.forEach(b=>{
+          b.disabled=!roots.length||roots.includes(b.value);
+          if(b.disabled)b.checked=false;
+        });
+      }
+      sources.forEach(b=>b.onchange=update);update();
+      holders=()=>({sources:checked(sources),initial:checked(initial)});
+    }
+    box.append(button(f?"Save changes":"Create knowledge",()=>save({
+      ...holders(),topic:topic.value.trim(),text:text.value.trim(),importance:importance.value,conflict:conflict.value.trim()
+    }),"primary"));
+    return box;
+  }
+  function discoveryEditor(o,seed,save){
+    const box=el("div","","questbook");
+    if(!o.copies.length){
+      box.append(el("p","Place a non-consumable object under Items before attaching a discovery."));
+      return box;
+    }
+    const item=el("select"),kind=el("select"),body=el("div","","questbook");
+    for(const c of o.copies)item.append(new Option(c.name,c.id));
+    if(o.copies.some(c=>c.id===seed?.item))item.value=seed.item;
+    for(const [text,input] of [["Specific object",item],["Discovery action",kind]]){
+      const label=el("label",text);label.append(input);box.append(label);
+    }
+    box.append(el("small","The character has to perform this action. Each linked object counts as an independent source. Select all links to keep, or clear both lists to detach everything for this action."),body);
+    function options(){
+      const writable=o.copies.find(c=>c.id===item.value).writable;
+      kind.replaceChildren();
+      if(writable)kind.append(new Option("Read","read"));
+      kind.append(new Option("Examine","examine"));
+      if(item.value===seed?.item&&(writable||seed.kind==="examine"))kind.value=seed.kind;
+      render();
+    }
+    function render(){
+      const link=o.discoveries.find(d=>d.item===item.value&&d.kind===kind.value);
+      body.replaceChildren();
+      function pick(title,rows,selected,tip){
+        const boxes=checklist(body,title,rows,tip);
+        boxes.forEach(b=>b.checked=selected.includes(b.value));
+        if(rows.length>8){
+          const filter=el("input");
+          filter.type="search";filter.placeholder="Search "+title.toLowerCase();
+          filter.setAttribute("aria-label",filter.placeholder);
+          const list=boxes[0].parentNode.parentNode;
+          list.before(filter);
+          filter.oninput=()=>boxes.forEach((b,i)=>b.parentNode.hidden=!rows[i].name.toLowerCase().includes(filter.value.trim().toLowerCase()));
+        }
+        return boxes;
+      }
+      const facts=pick("Knowledge",o.facts.filter(f=>!f.archived||link?.facts.includes(f.id))
+        .map(f=>option(f.id,(f.archived?"Archived · ":"")+info(f))),link?.facts||[],"Reading or examining reveals these active accounts.");
+      const jobs=pick("Quest offers",o.commissions.filter(c=>c.giver==="discovery").map(c=>option(c.id,title(c))),
+        link?.commissions||[],"Choose Discovery as the giver when creating a commission. Eligibility and deadlines still apply.");
+      body.append(button("Save discovery links",()=>save({item:item.value,kind:kind.value,
+        facts:checked(facts),commissions:checked(jobs)}),"primary"));
+    }
+    item.onchange=options;kind.onchange=render;options();
+    return box;
+  }
+  function mount(root,journal,create,manage){
     const tabs={journal:"Journal",commissions:"Commissions",knowledge:"Knowledge",provenance:"Provenance"};
     const deepLink=location.hash.split("/")[1];
     let section=Object.hasOwn(tabs,deepLink)?deepLink:"journal";
@@ -97,8 +186,27 @@ const Investigation=(()=>{
     const bar=el("div","","invest-tabs"),panel=el("div","","stack");
     const add=button("+ New commission",create,"primary");
     const buttons=Object.entries(tabs).map(([key,label])=>button(label,()=>go(key)));
-    bar.append(...buttons,add);root.append(bar,panel);
-    const name=id=>id==="admin"?"Administrator":data.quest_options.people.find(p=>p.id===id)?.name||"Former resident";
+    const actions=el("div","","invest-tabs");
+    actions.append(add,button("+ New knowledge",()=>manage("knowledge")),button("Object discoveries",()=>manage("discoveries")));
+    bar.append(...buttons);root.append(bar,actions,panel);
+    const itemName=id=>data.quest_options.items.find(i=>i.id===id)?.name||"Former object";
+    function name(id){
+      if(!id)return "Unknown";
+      if(id==="admin")return "Administrator";
+      if(id==="discovery")return "Discovery";
+      if(id.startsWith("item:"))return itemName(id.slice(5));
+      if(id.startsWith("place:"))return data.quest_options.places.find(p=>p.id===id.slice(6))?.name||"Former location";
+      return data.quest_options.people.find(p=>p.id===id)?.name||"Former resident";
+    }
+    function linkedObjects(card,field,id){
+      const links=(data.world.discoveries||[]).filter(d=>d[field].includes(id));
+      if(!links.length)return;
+      card.append(el("strong","Object discoveries"));
+      for(const d of links){
+        const label=(d.kind==="read"?"Read ":"Examine ")+itemName(d.item);
+        card.append(actions.hidden?el("span",label):button(label,()=>manage("discoveries",d)));
+      }
+    }
     const fact=id=>a.facts.find(f=>f.id===id);
     const who=(id,stance="")=>button([name(id),stance].filter(Boolean).join(" · "),()=>go("knowledge",{actor:id}));
     function go(key,values={},id=""){
@@ -125,6 +233,7 @@ const Investigation=(()=>{
         el("p",person+" · "+policies[c.policy]+" · Up to "+c.limit+(c.required?" · Required duty":"")),
         el("small","Hours "+c.starts+"–"+c.expires+" · "+c.issued.length+" issued · "+c.status),
         graph(["Requires",incoming.map(jump)],["Selected",[el("b",c.title)]],["Unlocks",outgoing.map(jump)]));
+      linkedObjects(card,"commissions",c.id);
       for(const note of c.blockers)card.append(el("p",note,"quest-warning"));
       const eligible=c.eligible.length?c.eligible.map(name).join(", "):({any:"Any character",npc:"NPCs",player:"Players"}[c.audience]||"Any character");
       card.append(el("p","Eligible · "+eligible));
@@ -156,9 +265,15 @@ const Investigation=(()=>{
     function knowledge(f){
       const card=el("article","","card stack");
       const holders=f.holders.map(id=>who(id,a.beliefs[id]?.[f.id]||"undecided"));
-      card.append(el("h2",f.topic),el("p",f.text),
+      card.append(el("h2",f.topic),el("small",(f.archived?"Archived · ":"")+"Importance · "+(f.importance||"normal")),el("p",f.text),
         graph(["Original sources",f.sources.map(id=>who(id))],["Claim",[el("b",f.topic)]],["Known by",holders]),
         button("Trace this claim",()=>go("provenance",{fact:f.id})));
+      if(!actions.hidden){
+        const tools=el("div","","inline");
+        tools.append(button("Edit knowledge",()=>manage("knowledge",f)),button(f.archived?"Restore":"Archive",()=>manage("archive",f)));
+        card.append(tools);
+      }
+      linkedObjects(card,"facts",f.id);
       if(f.conflict){
         card.append(el("strong","Conflicting accounts","quest-warning"));
         for(const other of a.facts.filter(g=>g.id!==f.id&&g.conflict===f.conflict)){
@@ -173,6 +288,7 @@ const Investigation=(()=>{
       const row=el("article","","card stack");
       const time=new Date(e.time).toLocaleString(undefined,{timeZone:data.world.timezone});
       row.append(el("small",time+" · "+e.kind),el("strong",[e.actor,e.target,e.other].filter(Boolean).map(name).join(" → ")));
+      if(e.item)row.append(el("small","Object · "+itemName(e.item)));
       if(e.fact&&fact(e.fact))row.append(button(info(fact(e.fact)),()=>go("knowledge",{},e.fact)));
       if(e.origins?.length)row.append(el("small","Original sources · "+e.origins.map(name).join(", ")));
       return row;
@@ -207,7 +323,7 @@ const Investigation=(()=>{
           ...Array.from(new Set(a.commissions.map(c=>c.status)),v=>option(v,v))]);
         field("query","Find commission");
       }else if(section==="knowledge"){
-        field("scope","Knowledge",[option("","All information"),option("conflicts","Conflicting reports"),
+        field("scope","Knowledge",[option("","All information"),option("active","Active"),option("archived","Archived"),option("conflicts","Conflicting reports"),
           option("source","Original source"),option("believe","Believed"),option("doubt","Doubted"),option("undecided","Undecided")]);
         field("query","Search claims");
       }else{
@@ -240,15 +356,16 @@ const Investigation=(()=>{
       }
       list();
     }
-    return (next,writable)=>{
+    return (next,writable,selectedFact)=>{
       data=next;a=data.phase18;
       root.hidden=!a;
       if(!a){journal.hidden=false;return}
-      add.hidden=!writable;
-      const fresh=JSON.stringify([section,a,data.quest_options.people,data.quests.map(q=>[q.id,q.status,q.index])]);
+      actions.hidden=!writable;
+      if(selectedFact){signature="";go("knowledge",{},selectedFact);return}
+      const fresh=JSON.stringify([section,a,writable,data.world.discoveries,data.quest_options.people,data.quests.map(q=>[q.id,q.status,q.index])]);
       if(signature===fresh||panel.contains(document.activeElement)||panel.querySelector("details[open]"))return;
       signature=fresh;draw();
     };
   }
-  return {mount,matching,neighbors,controls};
+  return {mount,matching,neighbors,controls,claimEditor,discoveryEditor};
 })();
