@@ -20,7 +20,7 @@ def test_archive(base):
         p.update(status="released", location="glass")
         assert not lore.met(d, p["id"], dict(kind="confirm", fact="manifest"))
     for q in d["quests"].values():
-        q.update(index=0, steps=[dict(kind="visit", target="frost")], history=[], issuer="admin")
+        q.update(id=q["assignee"], title="Original", index=0, steps=[dict(kind="visit", target="frost")], history=[], issuer="admin")
     w["commissions"] = [commissions.init(d,c,c["id"]) for c in w["commissions"]]
     actor = next(p for p in d["npcs"].values() if p["name"] == "Ada")
     def act(op, title):
