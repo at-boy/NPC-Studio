@@ -83,7 +83,7 @@ def prepare(source, destination, quest_trial=False):
 
 
 def seed_quests(d):
-    """Three offers in the isolated fixture. No acceptance or decisions are seeded."""
+    """Three admin assignments. Residents choose every action."""
     import goods, quests, quest_links, store
     actors = {p["name"]:p for p in d["npcs"].values()}
     token = store.trial_time.set(d["world"]["clock_world"])
@@ -94,17 +94,17 @@ def seed_quests(d):
         seal = goods.definition(dict(name="Harbour seal",unique=True,description="A brass seal for harbour permits."))
         quest_links.add_object(d,seal,dict(placement=dict(holder="place:library")))
         instance = next(i["id"] for i in d["items"].values() if i["type"]==seal["id"])
-        def offer(name,title,*steps):
-            quests.create(d,"admin",dict(title=title,assignee=actors[name]["id"],steps=list(steps)))
+        def assign(name,title,*steps):
+            quests.assign(d,dict(title=title,assignee=actors[name]["id"],steps=list(steps)))
         mira = actors["Mira Vale"]["id"]
-        offer("Rowan Flint","Deliver ink for Mira’s reef chart",
+        assign("Rowan Flint","Deliver ink for Mira’s reef chart",
               dict(kind="obtain",item=ink["id"]),dict(kind="meet",target=mira),
               dict(kind="deliver",item=ink["id"],target=mira))
-        offer("Elin Ward","Return the library’s harbour seal to the Harbour",
+        assign("Elin Ward","Return the library’s harbour seal to the Harbour",
               dict(kind="obtain",item=instance),dict(kind="visit",target="harbour"),
               dict(kind="deliver",item=instance,target="place:harbour"))
         ness = actors["Nessa Reed"]["id"]
-        offer("Perrin Bell","Tell Nessa about the ferry",dict(kind="meet",target=ness),
+        assign("Perrin Bell","Tell Nessa about the ferry",dict(kind="meet",target=ness),
               dict(kind="message",target=ness,message="The ferry is called The Swift."))
         assert not any(q["alerts"] for q in quests.admin(d))
     finally:
@@ -112,7 +112,7 @@ def seed_quests(d):
 
 
 if __name__ == "__main__":
-    import sys
+
 
     import argparse
     parser = argparse.ArgumentParser()

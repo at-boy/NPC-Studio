@@ -79,7 +79,7 @@ async function load(poll=false){
   worlds=list;
   data=snapshot;
   if(poll){
-    if(tab==="Quests"&&!modal.open&&!$("#body").contains(document.activeElement)&&!$("#body details[open]"))render();
+    if(tab==="Quests"&&!modal.open&&$("#quest-cards"))$("#quest-cards").refresh();
     if(tab==="Sessions"&&selected&&!modal.open)showSession();
     if(tab==="Chats"&&!modal.open&&$("#chat-history"))$("#chat-history").refresh();
     if(tab==="Model logs"&&!modal.open&&$("#log-summary"))$("#log-summary").refresh();
@@ -501,6 +501,48 @@ function applyLore(kind,body){
   markDirty();
   renderLore();
 }
+function editQuest(source){
+  popup(source?"Reuse quest":"New quest","");
+  modal.append(QuestBook.editor(data.quest_options,true,b=>guard(async()=>{
+    const result=await request(base()+"quests",b);
+    if(!Array.isArray(result))throw Error("Expected independent assignments.");
+    modal.close();
+    await load();
+    toast("Created "+result.length+" quest "+(result.length===1?"record":"records"));
+  }),source));
+}
+
+function matchingQuests(rows,filter){
+  if(filter==="all")return rows;
+  if(filter==="assigned")return rows.filter(q=>q.status==="active"&&q.assigned);
+  if(filter==="accepted")return rows.filter(q=>q.status==="active"&&!q.assigned);
+  return rows.filter(q=>q.status===filter);
+}
+
+function questBoard(body){
+  body.innerHTML=`<div class="row"><label>Quest status<select id="quest-filter">
+    <option value="all">All quests</option><option value="offered">Offered</option>
+    <option value="active">All active</option><option value="assigned">Assigned</option>
+    <option value="accepted">Accepted</option><option value="declined">Declined</option>
+    <option value="abandoned">Abandoned</option><option value="completed">Resolved</option>
+    </select></label><small id="quest-count" role="status"></small></div><div id="quest-cards"></div>`;
+  const filter=$("#quest-filter"),cards=$("#quest-cards");
+  let previous="";
+  function draw(force=false){
+    const writable=!data.trial_mode||data.grant_enabled;
+    const rows=matchingQuests(data.quests,filter.value);
+    const signature=JSON.stringify([filter.value,rows,data.quests.length,writable]);
+    if(!force&&(signature===previous||cards.querySelector("details[open]")||cards.contains(document.activeElement)))return;
+    previous=signature;
+    $("#quest-count").textContent=rows.length+" of "+data.quests.length+" quests";
+    if(rows.length)cards.replaceChildren(QuestBook.journal({...data,quests:rows},null,writable?editQuest:null));
+    else cards.innerHTML=empty("No quests match this view.");
+  }
+  filter.onchange=()=>draw(true);
+  cards.refresh=draw;
+  draw();
+}
+
 function render(){
   const titles={
     Quests:!data.trial_mode||data.grant_enabled?button("+ New quest","quest","","primary"):"",
@@ -515,13 +557,14 @@ function render(){
   if(tab==="Characters"){
     body.innerHTML=`<div class="cards">${data.npcs.map(n=>`<article class="card stack">
       <div class="row"><img alt="" src="${esc(n.portrait||"/static/portraits/1.svg")}"><span class="tag ${n.busy?"busy":""}">${n.status==="draft"?"Draft":n.busy?"Busy":"Released"}</span></div>
-      <div><h2>${esc(n.name)}</h2><p class="hint">${esc(n.description)}</p></div>
+      <div><h2>${button(n.name,"actorHistory",n.id,"character-name")}</h2><p class="hint">${esc(n.description)}</p></div>
       <small>${esc(where(n.location))}</small>
       ${characterLinks(n)}
+      ${button("Action history","actorHistory",n.id)}
       <div class="inline">${button("Edit character","npc",n.id)}${homeButton(n)}${n.status==="draft"?"":button("Move","move",n.id)+button("Condition","condition",n.id)}</div>
       <small>${n.status==="draft"?"Approve a home to release this character.":esc(conditionLine(n))}</small></article>`).join("")||empty("Create a character to begin your world.")}</div>`;
   }else if(tab==="Quests"){
-    body.append(QuestBook.journal(data));
+    questBoard(body);
   }else if(tab==="Homes"){
     body.innerHTML=data.npcs.slice().sort((a,b)=>Number(!!b.proposal)-Number(!!a.proposal)).map(n=>`
       <article class="card row"><div><h3>${esc(n.name)}</h3><small>${esc(n.home?where(n.home):n.proposal?"Awaiting approval · "+n.proposal.name:n.status==="draft"?"Draft · Needs a home":"Released · No home")}</small></div>${homeButton(n)}</article>`).join("")||empty("Create a character first.");
@@ -1132,12 +1175,21 @@ function npcEditor(n={}){
 }
 async function command(cmd,id){
   switch(cmd){
-    case "quest":
-      popup("New quest","");
-      modal.append(QuestBook.editor(data.quest_options,true,b=>guard(async()=>{
-        await request(base()+"quests",b);modal.close();await load();
-      })));
+    case "quest":return editQuest();
+    case "actorHistory":{
+      tab="Activity";selected="";
+      history.replaceState(null,"",location.pathname+location.search+"#activity");
+      await load();
+      const filters=$("#timeline-filters");
+      for(const check of filters.querySelectorAll("input[name=actor]"))check.checked=check.value===id;
+      filters.onchange();
+      filters.open=false;
+      $("#timeline h2").textContent=passport(id)+" · Action history";
+      filters.addEventListener("change",()=>$("#timeline h2").textContent="Activity timeline",{once:true});
+      $("#timeline-reset").addEventListener("click",()=>$("#timeline h2").textContent="Activity timeline",{once:true});
+      $("#timeline").scrollIntoView({block:"start"});
       return;
+    }
     case "placeItem":return itemEditor();
     case "home":return homeEditor(npcById(id));
     case "regenerate":case "description":case "items":
