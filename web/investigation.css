@@ -1,0 +1,24 @@
+#investigation{display:grid;min-width:0;gap:16px;scroll-margin-top:16px}
+.invest-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.invest-tabs button{min-height:44px}
+.invest-tabs button[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.invest-tabs .primary{margin-left:auto}
+.invest-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px}
+#investigation :is(input,select),.invest-fields>*{min-width:0}
+#investigation .stack{grid-template-columns:minmax(0,1fr)}
+#investigation button{overflow-wrap:anywhere;white-space:normal}
+.invest-graph{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;align-items:center;padding:16px;background:var(--paper);border:1px solid var(--line);border-radius:14px}
+.invest-col{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;text-align:center}
+.invest-col strong{font-size:.85rem;color:var(--muted)}
+.invest-col b{border-radius:12px;background:var(--ink);color:var(--paper);padding:16px 8px}
+.invest-col:not(:last-child)::after{content:"→";position:absolute;left:100%;width:32px;top:50%;color:var(--red);font-size:20px;line-height:1}
+#investigation .inline details{flex:1 1 175px}
+#investigation details button{margin:8px 6px 0 0}
+#investigation ol{margin:0;padding-left:22px}
+#investigation li{margin:6px 0}
+@media(max-width:680px){
+  .invest-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .invest-tabs .primary{grid-column:1/-1;width:100%}
+  .invest-graph{grid-template-columns:minmax(0,1fr);padding:12px}
+  .invest-col:not(:last-child)::after{content:"↓";left:calc(50% - 16px);top:calc(100% + 6px)}
+}
