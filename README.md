@@ -287,3 +287,22 @@ Check **Does not require sleep** on a new character, or choose **No sleep** unde
 - When both characters are present at the same location, the player who offered the reward chooses **Hand over reward** in **My quests**. For location rewards the recipient chooses **Collect reward** there. NPC offers and handoffs require a model choice. Saying a reward has been given does not transfer it.
 - Administrators can edit rewards on open quests, **Mark done** or **Cancel quest**. Closing offers the original reward if still reserved or available, no payment, or a replacement. Verified steps and history remain intact. Closed quests cannot pay twice. Completed trials keep their clock stopped and do not accept new player turns.
 - The player quest API accepts an optional reward such as `{"type":"<owned option id>","quantity":2}` from `quest_options.reward_types`. Use the usual authenticated quest action POST with `handoff` or `claim`. Admin rewards add `via` set to `system`, `person:<npc id>` or `place:<location id>`. Admin POST `admin/resolve` accepts `id`, `expected` (current status), `history_length`, `action` (reward, complete, cancel), `payment` (original, none, replacement) and a reward for edits or replacements.
+
+## Phase 18 · Bellwater investigations
+
+Prepare a new seven-day observation using the original, unused three-day Bellwater seed. The destination must be new. The builder copies the admin authentication and model routes, so keep the folder private.
+
+```sh
+umask 077
+python3 prepare_bellwater.py /path/to/bellwater-01/seed /path/to/new-week/seed
+cp -a /path/to/new-week/seed /path/to/new-week/run
+```
+
+Mount only the run copy as the trial data folder, with STUDIO_TRIAL=1 and STUDIO_TRIAL_PLAY=1. Use the existing Bellwater watch page branding. The 168-hour controlled clock stops after day seven.
+
+The catalogue contains ten initial quests and sixty commission definitions. Thirty-six definitions require the same assignee to visit two distinct cities in order. A teammate or delegate cannot provide those visits. Each accepted assignment has a separate journal, so the journal count differs from the catalogue count. Administrator work opens on schedule with space for three concurrent open assignments per recipient at dispatch. NPCs choose whether to approach eligible recipients in private conversation. A required duty is visible to the model and does not cause an automatic offer.
+
+- **Quests → Commissions** shows offer windows in world hours, chain dependencies, missing resources, available work and recipients. Filter Travel for the cross-city catalogue. Expiration closes recruitment. Accepted work continues. First-to-accept closes other offers. Individual assignments need all slots completed for a dependent commission to open. Shared progress starts once the entire team has accepted. Each member receives their own reward.
+- **Quests → Knowledge** shows original witnesses, current holders, conflicting accounts and beliefs. **Provenance** traces disclosures. Only an explicit share transfers a claim. A relay retains the original witnesses. Two tellings from one witness do not count as independent confirmation. Learning a claim does not imply believing it.
+- **My quests → My knowledge** lets a player inspect known claims and interact in a private conversation. A character can offer a nearby helper an eligible current step. The helper chooses whether to accept. Subtasks are unpaid, cannot be delegated again and never duplicate the parent reward. Already verified discoveries and introductions can satisfy later requests for the same evidence.
+- The system records eligibility and evidence. The model chooses all NPC social actions, including disclosures, belief changes, offers, responses and handoffs. Speech alone cannot unlock an information-dependent objective.
