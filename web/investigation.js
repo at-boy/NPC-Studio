@@ -179,11 +179,12 @@ const Investigation=(()=>{
     return box;
   }
   function mount(root,journal,create,manage){
-    const tabs={journal:"Journal",commissions:"Commissions",knowledge:"Knowledge",provenance:"Provenance"};
+    const tabs={overview:"Quest Overview",journal:"Journal",commissions:"Commissions",knowledge:"Knowledge",provenance:"Provenance"};
     const deepLink=location.hash.split("/")[1];
     let section=Object.hasOwn(tabs,deepLink)?deepLink:"journal";
     let filters={},focusId="",data,a,signature="",limit=30;
     const bar=el("div","","invest-tabs"),panel=el("div","","stack");
+    let overview;
     const add=button("+ New commission",create,"primary");
     const buttons=Object.entries(tabs).map(([key,label])=>button(label,()=>go(key)));
     const actions=el("div","","invest-tabs");
@@ -296,7 +297,13 @@ const Investigation=(()=>{
     function draw(){
       Object.keys(tabs).forEach((key,i)=>buttons[i].setAttribute("aria-pressed",key===section));
       journal.hidden=section!=="journal";panel.hidden=!journal.hidden;
+      overview=null;
       panel.replaceChildren();
+      if(section==="overview"){
+        overview=QuestOverview.mount(panel,id=>go("commissions",{},id));
+        overview(data);
+        return;
+      }
       if(!journal.hidden)return;
       const fields=el("div","","invest-fields"),results=el("div","","stack");
       function field(key,label,choices){
@@ -362,6 +369,7 @@ const Investigation=(()=>{
       if(!a){journal.hidden=false;return}
       actions.hidden=!writable;
       if(selectedFact){signature="";go("knowledge",{},selectedFact);return}
+      if(section==="overview"&&overview){overview(data);return}
       const fresh=JSON.stringify([section,a,writable,data.world.discoveries,data.quest_options.people,data.quests.map(q=>[q.id,q.status,q.index])]);
       if(signature===fresh||panel.contains(document.activeElement)||panel.querySelector("details[open]"))return;
       signature=fresh;draw();

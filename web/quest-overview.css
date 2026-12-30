@@ -1,0 +1,42 @@
+.qo,.qo-left,.qo-right,.qo-detail,.qo-links{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;align-content:start}
+.qo{gap:16px}
+.qo-line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.qo-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,108px),1fr));gap:7px}
+.qo-totals button{display:grid;text-align:left;gap:3px;padding:10px;border-top:4px solid var(--tone,var(--ink))}
+.qo-totals strong{font:26px var(--serif);font-variant-numeric:tabular-nums}
+.qo-totals button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+.qo-controls{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end}
+.qo-controls button{min-height:44px}
+.qo-grid{display:grid;grid-template-columns:minmax(220px,30%) minmax(0,1fr);align-items:start;gap:16px}
+.qo-left{position:sticky;top:14px}
+.qo-list{position:relative;display:grid;gap:6px;max-height:72vh;overflow:auto;scrollbar-gutter:stable;padding:3px}
+.qo-list button{display:flex;flex-wrap:wrap;gap:7px;text-align:left;align-items:center}
+.qo-list button>span:first-child{width:100%}
+.qo-list button[aria-pressed=true]{box-shadow:inset 4px 0 var(--red);background:#fff5e0;border-color:var(--red)}
+.qo-badge{background:var(--tint,#ebe8e3);color:var(--tone,var(--ink));border-radius:20px;padding:2px 9px;font-weight:650;font-size:12px}
+.qo-active{--tint:#dcecff;--tone:#1b4878}
+.qo-available,.qo-offered{--tint:#ffedc4;--tone:#744509}
+.qo-blocked,.qo-declined{--tint:#ffe0db;--tone:#84291d}
+.qo-scheduled{--tint:#eee3f8;--tone:#5a387b}
+.qo-completed{--tint:#d9f1e4;--tone:#155a39}
+.qo-right{scroll-margin:16px}
+.qo-detail{padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--card);overflow-wrap:anywhere}
+.qo-detail ul,.qo-detail ol{padding-left:22px;margin:4px 0}
+.qo-detail li+li{margin-top:5px}
+.qo-links{gap:5px}
+.qo-links button{text-align:left}
+.qo-alert{border-left:3px solid var(--red);background:#fff2eb;padding:10px}
+.qo-record{display:grid;gap:4px}
+.qo-record progress{accent-color:var(--red);width:100%;height:8px}
+@media(max-width:1050px){
+  .qo-controls{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .qo-totals{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:760px){
+  .qo-grid{grid-template-columns:minmax(0,1fr)}
+  .qo-left{position:static}
+  .qo-list{max-height:31vh}
+  .qo-totals button{font-size:12px;padding:6px}
+  .qo-controls label:first-child,.qo-controls button{grid-column:1/-1}
+  .qo-detail{padding:12px}
+}
