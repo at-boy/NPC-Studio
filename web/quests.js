@@ -11,7 +11,14 @@ const QuestBook=(()=>{
     const who=name(o.people,s.target);
     const item=(s.quantity||1)+" × "+name(o.items,s.item);
     const topic=s.topic||o.facts?.find(f=>f.id===s.fact)?.topic||"the requested information";
+    const copy=o.items.find(i=>i.id===s.item)?.name||"the object";
     switch(s.kind){
+      case "read":return "Read "+copy;
+      case "locate":return "Locate "+copy;
+      case "examine":return "Examine "+copy;
+      case "document":return "Record "+topic+" in "+copy;
+      case "deliver_document":return "Deliver "+copy+" to "+who;
+      case "publish":return "Publish "+topic+" in "+copy+" at "+name(o.places,s.target);
       case "investigate":return "Investigate "+topic;
       case "confirm":return "Confirm "+topic+" independently";
       case "learn":return "Learn about "+topic;
@@ -101,7 +108,7 @@ const QuestBook=(()=>{
       const o={...data.quest_options,...data.phase18,people:[...data.quest_options.people,...refs],items:[...data.quest_options.items,...refs]};
       const card=node("article","","card");
       const header=node("div","","quest-header");
-      header.append(node("small",(q.issuer==="admin"?"Administrator":name(o.people,q.issuer))+" → "+name(o.people,q.assignee)),
+      header.append(node("small",(q.issuer==="discovery"?"Discovery":q.issuer==="admin"?"Administrator":name(o.people,q.issuer))+" → "+name(o.people,q.assignee)),
         node("strong",statusLabel(q),"quest-badge quest-"+q.status));
       card.append(header,node("h3",q.title),node("small",q.index+" / "+q.steps.length+" steps complete"));
       if(q.parent)card.append(node("p","Delegated step · No share of the original reward"));
@@ -206,14 +213,25 @@ const QuestBook=(()=>{
       if(steps.children.length>=24)return;
       const row=node("section","","card"),args=node("div");
       const kinds=["meet","visit","obtain","deliver","message"];
-      if(admin&&o.facts){
+      const facts=o.facts?.filter(f=>!f.archived||f.id===initial.fact);
+      const copies=o.copies||[];
+      const documents=copies.filter(i=>i.writable);
+      if(admin&&facts){
         kinds.push("introduce");
-        if(o.facts.length)kinds.push("learn","investigate","confirm","inform","report");
+        if(facts.length)kinds.push("learn","investigate","confirm","inform","report");
+        if(copies.length)kinds.push("locate","examine");
+        if(documents.length){
+          kinds.push("read","deliver_document");
+          if(facts.length)kinds.push("document","publish");
+        }
         if(o.commissions?.length)kinds.push("recruit");
       }
-      const kind=field(row,"Step",kinds.map(id=>({id,name:id[0].toUpperCase()+id.slice(1)})));
+      const kind=field(row,"Step",kinds.map(id=>({id,name:id[0].toUpperCase()+id.slice(1).replace("_"," ")})));
       row.append(args,button("Remove step",()=>row.remove()));steps.append(row);
-      if(initial.kind)kind.value=initial.kind;
+      if(initial.kind){
+        if(!kinds.includes(initial.kind))kind.append(new Option(initial.kind+" · unavailable",initial.kind));
+        kind.value=initial.kind;
+      }
       kind.onchange=()=>{
         args.replaceChildren();
         const k=kind.value,read={};
@@ -221,8 +239,18 @@ const QuestBook=(()=>{
           read.item=reference(args,"Item type or specific copy",o.items,initial.item);
           const n=field(args,"Quantity");n.type="number";n.min=1;n.value=initial.quantity??1;read.quantity=()=>Number(n.value);
         }
-        if(["learn","investigate","confirm","inform","report"].includes(k)){
-          const fact=field(args,"Information",o.facts.map(f=>({id:f.id,name:f.topic+" · "+f.text})));
+        if(["read","locate","examine","document","deliver_document","publish"].includes(k)){
+          const any=["locate","examine"].includes(k);
+          const choices=any?copies:documents.filter(i=>k==="deliver_document"?i.transferable!==false:k!=="publish"||i.visible!==false);
+          const copy=field(args,any?"Specific object":"Specific document",choices);
+          if(!choices.length)args.append(node("small",k==="publish"?"Place a visible document first.":"Place a portable, tradeable document first."));
+          if(initial.item)copy.value=initial.item;
+          read.item=()=>copy.value;
+          if(k==="publish")args.append(node("small","Make the document publicly accessible at this location with the selected information recorded."));
+          if(k==="document")args.append(node("small","The character must know the information and record it using the document action."));
+        }
+        if(["learn","investigate","confirm","inform","report","document","publish"].includes(k)){
+          const fact=field(args,"Information",facts.map(f=>({id:f.id,name:f.topic+" · "+f.text})));
           if(initial.fact)fact.value=initial.fact;
           read.fact=()=>fact.value;
         }
@@ -232,10 +260,11 @@ const QuestBook=(()=>{
           read.commission=()=>c.value;
         }
         if(k==="introduce")read.other=reference(args,"Introduce to",o.people,initial.other);
-        if(["meet","deliver","visit","message","introduce","inform","report"].includes(k)){
+        if(["meet","deliver","visit","message","introduce","inform","report","deliver_document","publish"].includes(k)){
           const places=o.places.map(x=>({id:"place:"+x.id,name:"Place · "+x.name}));
-          read.target=reference(args,k==="visit"?"Location":"Recipient or destination",
-            k==="visit"?o.places:k==="deliver"?[...o.people,...places]:o.people,initial.target);
+          const location=k==="visit"||k==="publish";
+          read.target=reference(args,location?"Location":"Recipient or destination",
+            location?o.places:k==="deliver"?[...o.people,...places]:o.people,initial.target);
         }
         if(k==="message"){
           const msg=field(args,"Exact words to deliver");msg.maxLength=500;msg.value=initial.message||"";read.message=()=>msg.value.trim();

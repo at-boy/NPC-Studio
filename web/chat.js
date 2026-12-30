@@ -355,6 +355,16 @@ function drawGoods(force=false){
   root.append(tabs);
   if(result){
     const note=el("p",result.message,"receipt");note.setAttribute("role","status");root.append(note);
+    if(result.learned?.length){
+      const clues=el("section","","pages");
+      clues.append(el("h3","Knowledge"));
+      for(const f of result.learned)clues.append(el("strong",f.topic),el("p",f.text));
+      root.append(clues);
+    }
+    if(result.offers?.length){
+      root.append(el("h3","Quest offers"),...result.offers.map(t=>el("p",t)),
+        button("Review in My quests",()=>{panel=null;$("journal").click()}));
+    }
     if(result.entries&&x&&actions(x.id).some(([,a])=>a.op==="read")){
       const pages=el("section","","pages");
       for(const row of result.entries){
@@ -371,7 +381,23 @@ function drawGoods(force=false){
     root.append(el("h3",crumb),el("small",details(x)));
     if(x.description)root.append(el("p",x.description));
     const tools=el("section","","tools");
-    for(const [label,body] of actions(x.id))tools.append(actionButton(label,body));
+    const records=actions(x.id).filter(([,body])=>body.op==="document");
+    for(const [label,body] of actions(x.id))if(body.op!=="document")tools.append(actionButton(label,body));
+    if(records.length){
+      const label=el("label","Record known information"),select=el("select");
+      records.forEach(([title],i)=>select.append(new Option(title,String(i))));
+      label.append(select);
+      const preview=el("p");
+      select.onchange=()=>{
+        const id=records[select.value][1].target;
+        preview.textContent=data.lore?.known.find(f=>f.id===id)?.text||"";
+      };
+      select.onchange();
+      const form=el("div","","writing");
+      form.append(label,preview,el("small","Readers can learn this account. Its original sources stay attached."),
+        button("Record in document",()=>runAction(...records[select.value])));
+      tools.append(form);
+    }
     root.append(tools);
     if(x.container&&x.open){
       root.append(el("h3","Inside"));
@@ -819,7 +845,7 @@ function drawQuestNotice(){
   if(!offers.length)return;
   const first=offers[0];
   const issuer=first.issuer==="admin"?"Administrator":first.names?.[first.issuer]||"Another character";
-  const label=offers.length>1?offers.length+" quest offers":"Quest offer from "+issuer;
+  const label=offers.length>1?offers.length+" quest offers":first.issuer==="discovery"?"Discovered quest":"Quest offer from "+issuer;
   const copy=el("div");
   copy.append(el("strong",label),el("span",first.title));
   box.append(copy,button("Review",()=>{

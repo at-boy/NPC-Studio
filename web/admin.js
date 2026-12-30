@@ -507,9 +507,16 @@ function applyLore(kind,body){
   markDirty();
   renderLore();
 }
+function questEditorOptions(){
+  const copies=itemList().filter(i=>!i.reward_for&&!itemType(i).consumable).map(i=>({
+    id:i.id,name:itemLabel(i)+" · "+holderName(i.holder),writable:!!itemType(i).writable,
+    transferable:itemType(i).portable!==false&&itemType(i).tradeable!==false,visible:i.visibility==="visible"
+  }));
+  return {...data.quest_options,...data.phase18,copies,discoveries:data.world.discoveries||[]};
+}
 function editQuest(source){
   popup(source?"Reuse quest":"New quest","");
-  modal.append(QuestBook.editor({...data.quest_options,...data.phase18},true,b=>guard(async()=>{
+  modal.append(QuestBook.editor(questEditorOptions(),true,b=>guard(async()=>{
     const result=await request(base()+"quests",b);
     if(!Array.isArray(result))throw Error("Expected independent assignments.");
     modal.close();
@@ -535,16 +542,35 @@ function questBoard(body){
   const filter=$("#quest-filter"),cards=$("#quest-cards");
   function commission(){
     popup("New commission","");
-    const opts={...data.quest_options,...data.phase18};
+    const opts=questEditorOptions();
     modal.append(QuestBook.editor(opts,true,b=>guard(async()=>{
       await request(base()+"commissions",b);
       modal.close();
       await load(true);
       draw(true);
-      toast("Commission created");
+      toast(b.giver==="discovery"?"Commission created. Link it under Object discoveries.":"Commission created");
     }),null,true));
   }
-  const investigate=Investigation.mount($("#investigation"),$("#quest-journal"),commission);
+  function manage(section,record){
+    const discoveries=section==="discoveries";
+    const submit=body=>guard(async()=>{
+      const saved=await request(base()+(discoveries?"discoveries":"knowledge"),body);
+      modal.close();
+      await load(true);
+      if(!discoveries)investigate(data,!data.trial_mode||data.grant_enabled,saved.id);
+      toast(discoveries?"Discovery links updated":"Knowledge saved");
+    });
+    if(section==="archive"){
+      if(confirm((record.archived?"Restore":"Archive")+" “"+record.topic+"”? History will be preserved.")){
+        submit({id:record.id,archived:!record.archived});
+      }
+      return;
+    }
+    popup(discoveries?"Object discoveries":record?"Edit knowledge":"New knowledge","");
+    const editor=discoveries?Investigation.discoveryEditor:Investigation.claimEditor;
+    modal.append(editor(questEditorOptions(),record,submit));
+  }
+  const investigate=Investigation.mount($("#investigation"),$("#quest-journal"),commission,manage);
   function resolve(q,action){
     popup({complete:"Mark done",cancel:"Cancel quest",reward:"Edit reward"}[action],"");
     modal.append(QuestBook.resolution(data.quest_options,q,action,b=>guard(async()=>{
