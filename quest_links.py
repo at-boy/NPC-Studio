@@ -134,7 +134,9 @@ def describe(d, step, seen, actor=None):
         result["item"] = names.get(obj.get("type",item), "unresolved object")
         if obj:
             result["item"] = ((obj.get("title") if item in seen else None) or result["item"]) + " · " + item[:6]
-    if step["kind"] == "visit" or target.startswith("place:"):
+    if step["kind"] in ("document", "publish"):
+        result.pop("fact", None)
+    if step["kind"] in ("visit", "publish") or target.startswith("place:"):
         result["target"] = community.label(d["world"], target.removeprefix("place:"))
     elif target:
         result["target"] = (person(d, target) or {}).get("name","unresolved recipient")
@@ -272,13 +274,15 @@ def add_choices(d, p, world, ids, session):
     budget = 3100
     for q in pending[offset:] + pending[:offset] + recent:
         if p.get("private"):
-            together = {q["issuer"],q["assignee"]} - {"admin"}
+            together = {q["issuer"],q["assignee"]} - {"admin", "discovery"}
             alone = session.get("ambient") and audience(d,session)=={actor}
             if not alone and (session.get("public") or set(ids) != together):
                 continue
         own = q["assignee"] == actor
         entry = dict(title=q["title"], status=q["status"], role="assignee" if own else "issuer",
                      progress=[q["index"],len(q["steps"])])
+        if q["issuer"] == "discovery":
+            entry["issuer"] = "Discovered opportunity"
         if q.get("reward") or q.get("payout"):
             entry["reward"] = quests.reward_label(q.get("payout") or q["reward"])
             entry["payment"] = q.get("payout", {}).get("state", "unpaid")
