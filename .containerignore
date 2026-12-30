@@ -3,6 +3,7 @@
 !requirements.txt
 !commissions.py
 !lore.py
+!catalog.py
 !quests.py
 !quest_links.py
 !server.py

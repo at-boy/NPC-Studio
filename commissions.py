@@ -29,8 +29,8 @@ def init(d, raw, key):
     """Validate all templates before publishing. Seed references can point forward."""
     require(isinstance(raw, dict), "Invalid commission")
     giver = text(raw.get("giver"), 80, True)
-    require(giver == "admin" or d["npcs"].get(giver, {}).get("status") == "released",
-            "Choose a released NPC or the administrator")
+    require(giver in ("admin", "discovery") or d["npcs"].get(giver, {}).get("status") == "released",
+            "Choose a released NPC, discovery or the administrator")
     policy = raw.get("policy", "first")
     require(policy in ("first", "individual", "cooperative"), "Invalid distribution")
     candidates = raw.get("eligible", [])
@@ -53,7 +53,7 @@ def init(d, raw, key):
     required = raw.get("required", False)
     require(type(required) is bool, "Invalid distribution obligation")
     qualification = text(raw.get("qualification") or "", 80)
-    require(not qualification or any(f["id"] == qualification for f in d["world"].get("facts", [])),
+    require(not qualification or any(f["id"] == qualification and not f.get("archived") for f in d["world"].get("facts", [])),
             "Unknown qualifying information")
     steps = raw.get("steps")
     require(isinstance(steps,list) and 1 <= len(steps) <= 24,"Enter 1 to 24 steps")
@@ -136,8 +136,27 @@ def can_offer(d,c,key):
 
 def offer(d, actor, key, target):
     c = catalogue(d).get(key)
-    require(c and actor == c["giver"] and can_offer(d,c,target), "Commission unavailable",409)
+    require(c and actor != "discovery" and actor == c["giver"] and can_offer(d,c,target), "Commission unavailable",409)
     require(actor=="admin" or quests._together(d,actor,target),"Meet the recipient first",409)
+    return _issue(d, c, target)
+
+
+def discover(d, actor, key, item, kind):
+    """Offer only at the point of a committed encounter. No automatic enrollment."""
+    c = catalogue(d).get(key)
+    if not c or c["giver"] != "discovery" or not can_offer(d, c, actor):
+        return None
+    if not any(row["item"] == item and row["kind"] == kind and key in row["commissions"]
+               for row in d["world"].get("discoveries", [])):
+        return None
+    q = _issue(d, c, actor)
+    q["discovery"] = item
+    quests._record(q, "Discovered by " + ("reading" if kind == "read" else "examination"), item)
+    return q
+
+
+def _issue(d, c, target):
+    actor, key = c["giver"], c["id"]
     q = quests.create(d,"admin", dict(c,assignee=target))
     q.update(commission=key,issuer=actor,policy=c["policy"],chain=c["chain"],cross_city=c.get("cross_city",False))
     quests._record(q,"Commission offered · "+c["title"])
@@ -294,6 +313,7 @@ def admin(d):
     info=lore.admin(d)
     info.update(hours=round(hours(d),3),commissions=[],mysteries=d["world"].get("mysteries",[]))
     book=catalogue(d)
+    links = d["world"].get("discoveries", [])
     for c in book.values():
         rows=records(d,c)
         state=status(d,c)
@@ -311,13 +331,16 @@ def admin(d):
             if c["policy"]=="cooperative":
                 blockers.append(f"Team · {len(accepted(rows))} of {c['limit']} accepted")
         if state not in ("completed","expired"):
+            if c["giver"] == "discovery" and not any(c["id"] in a["commissions"] for a in links):
+                blockers.append("Attach this opportunity to a readable document or an object to examine")
             blockers.extend(quests._warnings(d,dict(issuer=c["giver"],assignee=c["giver"],index=0,steps=c["steps"])))
             for step in c["steps"]:
                 if step.get("fact"):
                     f=next((x for x in info["facts"] if x["id"]==step["fact"]),None)
-                    if not f or not f.get("holders"):
+                    originals = {a["item"] for a in links if step["fact"] in a["facts"]}
+                    if not f or not (f.get("holders") or originals):
                         blockers.append("No known source · "+step.get("topic",step["fact"]))
-                    elif step["kind"]=="confirm" and len(f["sources"])<2:
+                    elif step["kind"]=="confirm" and len(f["sources"]) + len(originals) < 2:
                         blockers.append("Needs two independent sources · "+f["topic"])
         info["commissions"].append(dict(c,status=state,blockers=blockers,issued=[q["id"] for q in rows]))
     return info

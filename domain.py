@@ -170,8 +170,9 @@ def stack_ids(d, p):
     kinds = {o["id"] for o in d["world"]["objects"] if o.get("portable", True)
              and not any(o.get(flag) for flag in ("unique", "container", "writable"))}
     groups = {}
+    evidence = {link["item"] for link in d["world"].get("discoveries", [])}
     for item in d.get("items", {}).values():
-        if (not item.get("reward_for") and item["holder"] == "person:" + p["id"] and item["owner"] == p["id"]
+        if (item["id"] not in evidence and not item.get("reward_for") and item["holder"] == "person:" + p["id"] and item["owner"] == p["id"]
                 and item["type"] in kinds and item["visibility"] == "visible"
                 and not item["title"] and not item["entries"]):
             groups.setdefault(item["type"], []).append(item["id"])
