@@ -27,7 +27,8 @@ def options(d, actor=None):
                                          if o.get("portable",True) and not o.get("unique")],
         keepers=[] if actor else [dict(id=n["id"],name=n["name"]) for n in d["npcs"].values()
                                   if n.get("status","released")=="released"],
-        people=[dict(id=p["id"], name=p["name"], kind="npc" if p["id"] in d["npcs"] else "player") for p in people],
+        people=[dict(id=p["id"], name=p["name"], kind="npc" if p["id"] in d["npcs"] else "player",
+                     support_only=bool(p.get("support_only"))) for p in people],
         places=[dict(id="", name="Town Square" if w.get("experiment") else w["name"])]
         + [dict(id=l["id"], name=l["name"]) for l in places],
         items=[dict(id=k, name=v) for k,v in kinds.items()] + [
@@ -319,7 +320,7 @@ def add_choices(d, p, world, ids, session):
     if journal:
         physical["quest_journal"] = journal
     if not session.get("public"):
-        targets = [i for i in ids if i != actor and not any(
+        targets = [i for i in ids if i != actor and quests.can_receive(d,i) and not any(
             q["issuer"]==actor and q["assignee"]==i for q in pending)]
         if targets:
             for i in targets:

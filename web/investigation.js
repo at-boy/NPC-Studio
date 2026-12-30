@@ -36,7 +36,7 @@ const Investigation=(()=>{
     const limit=field(box,"Maximum recipients");
     limit.type="number";limit.min=1;limit.max=100;limit.value=1;
     const audience=field(box,"Audience",[option("any","Any character"),option("npc","NPCs only"),option("player","Players only")]);
-    const people=o.people.filter(p=>p.kind==="player"||o.keepers.some(n=>n.id===p.id));
+    const people=o.people.filter(p=>!p.support_only&&(p.kind==="player"||o.keepers.some(n=>n.id===p.id)));
     const eligible=checklist(box,"Eligible recipients",people,
       "Leave unselected for anyone in the audience. Administrator assignments require selected recipients.");
     const qualification=field(box,"Knowledge required to qualify",[

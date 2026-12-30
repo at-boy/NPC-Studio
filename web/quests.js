@@ -39,7 +39,7 @@ const QuestBook=(()=>{
     return {active:"Accepted",offered:"Offered",declined:"Declined",abandoned:"Abandoned",completed:"Resolved",cancelled:"Cancelled"}[q.status]||"Unknown";
   }
   function canReoffer(q,people){
-    return q.status==="offered"&&q.issuer==="admin"&&people.some(p=>p.id===q.assignee&&p.kind==="npc");
+    return q.status==="offered"&&q.issuer==="admin"&&people.some(p=>p.id===q.assignee&&p.kind==="npc"&&!p.support_only);
   }
   function rewardLabel(r){
     return r?r.quantity+" × "+r.name+" · "+r.source:"No reward";
@@ -146,7 +146,7 @@ const QuestBook=(()=>{
       if(respond&&q.assignee===data.user.id){
         if(q.status==="active"&&!q.parent&&q.can_delegate===true&&q.index<q.steps.length){
           const step=q.steps[q.index];
-          const targets=data.quest_options.people.filter(p=>![data.user.id,step.target,step.other].includes(p.id));
+          const targets=data.quest_options.people.filter(p=>!p.support_only&&![data.user.id,step.target,step.other].includes(p.id));
           if(targets.length){
             const details=node("details"),select=node("select"),label=node("label","Ask someone nearby");
             for(const p of targets)select.append(new Option(p.name,p.id));
@@ -187,6 +187,7 @@ const QuestBook=(()=>{
     const title=field(box,"Quest title");
     title.maxLength=160;
     if(sourceQuest)title.value=sourceQuest.title;
+    const eligible=o.people.filter(p=>!p.support_only);
     let recipients;
     if(commission){
       recipients=Investigation.controls(box,o,field);
@@ -195,7 +196,7 @@ const QuestBook=(()=>{
       group.append(node("legend","Assign to one or more characters"),
         node("small","NPCs start immediately. Players choose whether to accept. Each recipient has separate progress."));
       const list=node("div","","quest-people");
-      const boxes=o.people.map(p=>{
+      const boxes=eligible.map(p=>{
         const wrap=node("label"),box=node("input");
         box.type="checkbox";box.value=p.id;
         wrap.append(box,node("span",p.name+" · "+(p.kind==="npc"?"NPC":"Player")));
@@ -205,8 +206,8 @@ const QuestBook=(()=>{
       box.append(group);
       recipients=()=>({assignees:boxes.filter(b=>b.checked).map(b=>b.value)});
     }else{
-      const assignee=field(box,"Offer to",o.people);
-      if(o.people.length>1)assignee.value=o.people[1].id;
+      const assignee=field(box,"Offer to",eligible);
+      if(eligible.length>1)assignee.value=eligible[1].id;
       recipients=()=>({assignee:assignee.value});
     }
     function append(initial={}){
