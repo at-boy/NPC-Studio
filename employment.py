@@ -93,8 +93,13 @@ def summary(w, p):
             state = condition + " during shift"
     locked = (state == "on duty" and row["required"] and not row["travel"]
               and roads._aboard(places, site) not in roads._active(w))
+    chain = []
+    for key in roads._chain(places, site):
+        chain.append(key)
+        if key in roads._active(w):
+            break
     return dict(**_hours(row), location=" › ".join(reversed([places[k]["name"]
-                for k in roads._chain(places, site)])), status=state,
+                for k in chain])), status=state,
                 starts_in_minutes=max(0, delta), required=row["required"], travel=row["travel"],
                 duties=row["duties"], must_stay=locked)
 

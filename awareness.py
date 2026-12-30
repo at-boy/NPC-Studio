@@ -156,10 +156,17 @@ def replay(context, locations, actions=None):
     menu = {}
     for label in context.get("available_choices", []):
         dest = label.removeprefix("Move to ")
-        if dest != label and dest in by_name and by_name[dest]:
+        if dest != label and dest == world.get("name") and dest not in by_name:
+            menu[label] = ("move", "")
+        elif dest != label and dest in by_name and by_name[dest]:
             menu[label] = ("move", by_name[dest])
         else:
             menu[label] = ("other", "")
+    # Docking changes the parent. Recover it from the historical exits, never today's port.
+    if places.get(location, {}).get("vehicle"):
+        docks = [dest for op, dest in menu.values()
+                 if op == "move" and dest and places[dest].get("parent") != location]
+        places[location] = dict(places[location], parent=docks[0] if len(docks) == 1 else "")
     p.setdefault("physical", {})
     _build(p, world, places, location, menu, _recent(p, actions or []), {})
     return context

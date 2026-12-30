@@ -113,3 +113,14 @@ def test_document_and_knowledge_match_only_visible_choices():
     assert result["unfinished"][0]["related_choices"]==["Read Tool chit"]
     assert result["unfinished"][1]["related_choices"]==["Ask Bea about Gate"]
     assert "SECRET" not in str(result)
+
+
+def test_replay_docked_ship_uses_recorded_port_not_later_location():
+    places = [dict(id="ship",name="Ferry",vehicle="ship",parent="new"),
+              dict(id="old",name="Quay"),dict(id="new",name="Town")]
+    ctx = dict(self={},world=dict(scene=dict(location=dict(name="Ferry"))),
+               available_choices=["Move to Quay"])
+    awareness.replay(ctx,places)
+    facts = ctx["self"]["physical"]["awareness"]
+    assert facts["inside"] == ["Quay"] and facts["outward"] == ["Move to Quay"]
+    assert places[0]["parent"] == "new"
