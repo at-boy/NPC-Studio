@@ -131,7 +131,7 @@ def test_quest_offer_schema(port,monkeypatch):
         assert "Quest offers are optional" in system
         assert "JSON array" in system
         label=next(iter(moves))
-        payload=dict(BASE,travel=label,writing='[{"kind":"visit","target":"Harbour"}]')
+        payload=dict(BASE,plan="",choice=label,writing='[{"kind":"visit","target":"Harbour"}]')
         log['response']=json.dumps(payload)
     monkeypatch.setattr(engine,'_generate',generate)
     choice=asyncio.run(engine.decide(r,dict(options=moves),[r,m],[],{}, {},lambda _:None,{}))
