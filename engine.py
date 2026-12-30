@@ -198,6 +198,8 @@ def _decision(raw, schema, pending):
         result.update(travel=obj["choice"], plan=plan.strip())
     elif "travel" in props:
         result["travel"]=obj["travel"]
+    if "share" in props:
+        result["share"] = obj["share"]
     if "writing" in props:
         if not isinstance(obj["writing"],str) or len(obj["writing"])>3000:
             raise ValueError("Invalid writing")
@@ -402,6 +404,34 @@ def upgrade_prompt(context, schema, system):
     return context, schema, system
 
 
+_LEGACY_REPLY = "This is a private conversation. Consider your partner's last words and your own aims. Stay with leave=false keeps the exchange open for their next reply. You can ask, explain, disagree, act, or stay silent. Set leave=true to finish when you wish, including when you have nothing more to discuss. Moving, sleeping or resting ends the conversation. A promise does not perform an action."
+_REPLY = """This is a private conversation. Respond in character to the other person's actual words. Decide what they want before bringing up your own aims. You may answer, clarify, negotiate, decline, withhold, challenge, or leave. If you don't know, you can say so. An account is testimony, not proof.
+You can answer AND ask a question in the same turn. When disclosing a known account, use share for that exact account so your listener receives it. An empty share withholds structured testimony. Use speech for your reply in your own words. Use choice independently for a follow-up question or action, or Stay to just talk. Do not recite menu labels.
+Consider prior exchanges. Has a question already been answered, refused, or repeatedly ignored? Decide whether a different approach or ending the conversation makes sense. Set leave true when you wish to finish. A promise does not execute an action. Moving, sleeping or resting ends the exchange."""
+
+
+def reply_prompt(context, schema, system, shares, history=None):
+    """Offer one voluntary, attributable disclosure in addition to the main action."""
+    import dialogue
+    context["private_conversation"].pop("limit", None)
+    dialogue.enrich(context, history)
+    props = dict(schema["properties"])
+    if "choice" not in props:
+        return schema, system
+    # In a replay, replace only the previous private-turn instructions.
+    system = system.removesuffix("\n"+_LEGACY_REPLY)
+    fields = {"speech": props.pop("speech")}
+    if shares:
+        fields["share"] = _choice(["", *shares])
+        context["available_shares"] = list(shares)
+        context["available_choices"] = [s for s in context["available_choices"] if s not in shares]
+        props["choice"] = _choice(context["available_choices"])
+    system += "\n" + _REPLY
+    if not shares:
+        system += "\nThere are no shareable accounts this turn. No share field is available."
+    return _object({**fields, **props}), system
+
+
 async def decide(npc, world, people, objects, session, providers, partial, log, *, transport=None):
     """Project a single pre-filtered view and return a validated decision, without applying it."""
     context, others, incoming = _projection(npc, world, people, objects, session)
@@ -452,11 +482,7 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     else:
         system += "\nFor action, give a short visible gesture in third person without asterisks. Both fields may be empty. Do not narrate reading, writing, moving or exchanging in action."
     if session.get("reply_to"):
-        context["private_conversation"] = dict(
-            turn=session.get("round", 0) + 1,
-            limit=session.get("max_rounds", 12),
-        )
-        system += "\nThis is a private conversation. Consider your partner's last words and your own aims. Stay with leave=false keeps the exchange open for their next reply. You can ask, explain, disagree, act, or stay silent. Set leave=true to finish when you wish, including when you have nothing more to discuss. Moving, sleeping or resting ends the conversation. A promise does not perform an action."
+        context["private_conversation"] = dict(turn=session.get("round", 0) + 1)
     if session.get("ambient"):
         system += "\nThis is a free moment. A Talk privately choice addresses only that person. Otherwise speech is public. Do not invent a listener."
     if context.get("fatigue_rules", {}).get("requires_sleep") is False:
@@ -464,6 +490,11 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
                                 "You do not tire and do not require sleep.")
     if moves:
         schema = _choice_schema(list(moves), schema["properties"])
+
+    if session.get("reply_to") and moves:
+        shares = [label for label, (op, target) in moves.items()
+                  if op == "lore" and target["kind"] == "share"]
+        schema, system = reply_prompt(context, schema, system, shares, session.get("dialogue_history"))
 
     async def turn():
         await _generate(npc,providers,context,schema,system,partial,log,transport)

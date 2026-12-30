@@ -268,8 +268,16 @@ def _view(d, actor, session):
                for k, v in own.items() if k in permitted}
         steps = []
     wanted = [s["fact"] for s in steps if s.get("fact") in catalog]
-    requests = [e["fact"] for e in reversed(_events(d)) if partner and e["kind"] == "ask"
-                and e["actor"] == partner and e["target"] == actor and e["session"] == session["id"]]
+    requests, answered = [], set()
+    if partner:
+        for event in reversed(_events(d)):
+            if event.get("session") != session["id"]:
+                continue
+            if event["kind"] == "share" and event["actor"] == actor and event["target"] == partner:
+                answered.add(event["fact"])
+            if (event["kind"] == "ask" and event["actor"] == partner
+                    and event["target"] == actor and event["fact"] not in answered):
+                requests.append(event["fact"])
     requested = list(dict.fromkeys(requests))[:None if full else 3]
     priorities = requested + wanted + _rotate(list(own), cursor)
     selected = [k for k in dict.fromkeys(priorities) if k in own][:None if full else 5]
@@ -320,6 +328,15 @@ def add_choices(d, p, world, ids, session):
         while label in world["options"]:
             label += " ·"
         world["options"][label] = ("lore", option["target"])
+
+
+def disclose(d, p, session, menu, label):
+    """Revalidate a model-selected disclosure before any movement or departure."""
+    op, target = menu.get(label, ("", None))
+    require(session.get("reply_to") == p["id"] and not session.get("public")
+            and not session.get("players") and op == "lore" and target["kind"] == "share",
+            "Unavailable disclosure", 409)
+    return apply(d, p, session, target)
 
 
 def apply(d, p, session, target):

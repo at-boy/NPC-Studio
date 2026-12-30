@@ -1,5 +1,6 @@
 import movement
 import awareness
+import dialogue
 import employment
 import asyncio, sys, activity, trial
 import catalog, commissions, lore
@@ -1773,6 +1774,8 @@ def inputs(d, s, key, instant=None, plan=None):
                 key=lambda m: m["time"],
             )[-12:]
         s = dict(s, messages=heard)
+    if s.get("reply_to"):
+        s = dict(s, dialogue_history=dialogue.history(d, s, key))
     awareness.add(d, p, world, ids, s)
     return p, world, people, d["world"]["objects"], s, plan if plan is not None else providers
 
@@ -1919,6 +1922,12 @@ async def generate(wid, sid):
                 start = p["location"]
                 p.pop("observation", None)
                 sleep.contact(d["world"], p, [*s["players"], *s["active"]])
+                if choice.get("share"):
+                    try:
+                        lore.disclose(d, p, s, inputs_menu[key], choice["share"])
+                        choice["disclosed"] = choice["share"]
+                    except HTTPException as error:
+                        choice["share_error"] = str(error.detail)
                 try:
                     if op == "lore":
                         lore.apply(d,p,s,target)

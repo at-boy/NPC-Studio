@@ -92,6 +92,10 @@ def result(d, p, s, choice, start, log, error=""):
         }[op] + other
     if error:
         outcome = "Not completed · " + error
+    if choice.get("disclosed"):
+        outcome += " · Shared account · " + choice["disclosed"]
+    if choice.get("share_error"):
+        outcome += " · Disclosure failed · " + choice["share_error"]
     details = [outcome]
     if choice.get("speech"):
         details.append("Said: " + choice["speech"])
