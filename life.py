@@ -267,16 +267,24 @@ def options(d, p, s, ids, world):
         if len(label) + 6 <= gift_budget:
             add(label, "item", dict(body, extra_gift=True))
             gift_budget -= len(label) + 6
-    world["scene"]["belongings_and_surroundings"] = [
-        dict(
-            name=v["name"],
-            title=v["title"],
-            description=v["description"][:120],
-            open=v["open"],
-        )
-        for v in visible
-        if v["id"] in shown
-    ]
+    # Closed containers and undiscovered objects stay outside the prompt.
+    # Include held copies even when their actions are outside this turn's menu.
+    by_id = {v["id"]:v for v in visible}
+    nearby = world["scene"]["nearby_objects"] = []
+    carried = p["visible_gear"] = []
+    for v in visible:
+        chain = list(goods._chain(d["items"],v["id"]))
+        if chain[-1]["holder"] == "person:" + p["id"]:
+            record = dict(name=(v["title"] or v["name"])[:100], quantity=1, copy=v["id"][:6])
+            if len(chain)>1:
+                bag = by_id.get(chain[1]["id"])
+                record["inside"] = (bag["title"] or bag["name"])[:60] if bag else "container"
+            carried.append(record)
+        elif v["id"] in shown:
+            nearby.append(dict(name=v["name"], title=v["title"], copy=v["id"][:6],
+                               description=v["description"][:120], open=v["open"]))
+    labels = {k[:6] for k in shown}
+    carried.sort(key=lambda row:row["copy"] not in labels)
 
 
 def apply(d, p, s, op, target, choice):

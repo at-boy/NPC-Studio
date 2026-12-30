@@ -33,6 +33,7 @@ def options(d, actor=None):
 def journals(d, actor):
     # Preserve names of referenced people without revealing their whereabouts.
     rows = quests.visible(d, actor)
+    seen = {v["id"] for v in goods.visible(d,person(d,actor))} if rows else set()
     for q in rows:
         names = {}
         for k in [q["issuer"],q["assignee"],*(s.get("target","") for s in q["steps"])]:
@@ -42,7 +43,7 @@ def journals(d, actor):
         for s in q["steps"]:
             obj = d["items"].get(s.get("item"))
             if obj:
-                names[obj["id"]] = describe(d,s)["item"]
+                names[obj["id"]] = describe(d,s,seen)["item"]
         q["names"] = names
     return rows
 
@@ -111,7 +112,7 @@ def heard(d, session, start, listeners=None):
                                    message=m["speech"], id=m["id"]+"/"+target))
 
 
-def describe(d, step):
+def describe(d, step, seen):
     result = dict(step)
     item, target = step.get("item"), step.get("target", "")
     if item:
@@ -119,7 +120,7 @@ def describe(d, step):
         names = {o["id"]:o["name"] for o in d["world"]["objects"]}
         result["item"] = names.get(obj.get("type",item), "unresolved object")
         if obj:
-            result["item"] = (obj.get("title") or result["item"]) + " · " + item[:6]
+            result["item"] = ((obj.get("title") if item in seen else None) or result["item"]) + " · " + item[:6]
     if step["kind"] == "visit" or target.startswith("place:"):
         result["target"] = community.label(d["world"], target.removeprefix("place:"))
     elif target:
@@ -159,6 +160,8 @@ def add_choices(d, p, world, ids, session):
         menu[label] = (op, value)
 
     records = quests.visible(d,actor)
+    visible = goods.visible(d,p) if records else []
+    seen = {v["id"] for v in visible}
     pending = [q for q in records if q["status"] in ("offered","active")]
     recent = [q for q in records if q["status"] not in ("offered","active")][-2:]
     offset = p.get("quest_cursor",0) % max(1,len(pending))
@@ -173,12 +176,27 @@ def add_choices(d, p, world, ids, session):
         entry = dict(title=q["title"], status=q["status"], role="assignee" if own else "issuer",
                      progress=[q["index"],len(q["steps"])])
         if q["status"] in ("offered","active"):
-            entry["next"] = describe(d,q["steps"][q["index"]])
-            if q["status"]=="offered":
-                entry["following"] = [s["kind"] for s in q["steps"][1:]]
-                preview = [describe(d,s) for s in q["steps"][1:4]]
-                if len(json.dumps(preview,ensure_ascii=False)) < 800:
-                    entry["preview"] = preview
+            if q["status"]=="active":
+                entry["next"] = describe(d,q["steps"][q["index"]],seen)
+            else:
+                requirements = entry["requirements"] = []
+                for step in q["steps"]:
+                    detail = describe(d,step,seen)
+                    if own and step["kind"] in ("obtain","visit","meet"):
+                        if step["kind"] == "obtain":
+                            key = step["item"]
+                            count = p["inventory"].get(key,0) + sum(
+                                list(goods._chain(d["items"],x["id"]))[-1]["holder"]=="person:"+actor
+                                for x in visible if key in (x["id"],x["type"]))
+                            detail["visible_carried"] = count
+                            if count >= step["quantity"]:
+                                detail["met_now"] = True
+                        else:
+                            detail["met_now"] = quests._state_met(d,p,step)
+                    if len(json.dumps(requirements+[detail],ensure_ascii=False)) > 1500:
+                        entry["remaining_kinds"] = [s["kind"] for s in q["steps"][len(requirements):]]
+                        break
+                    requirements.append(detail)
             size = len(json.dumps(entry,ensure_ascii=False))
             if size > budget:
                 continue

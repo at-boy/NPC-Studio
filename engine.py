@@ -19,7 +19,7 @@ Only available_listeners can be addressed here. People mentioned in relationship
 
 For a changed opinion provide relationship_id and your updated relationship. For a changed ambition provide your updated goal. Leave unchanged fields empty."""
 _TRADE = """Use Give 1 to transfer a single gift directly with operation none. For a negotiated exchange choose Stay. Use operation none if not trading. To accept or reject an incoming pending offer, set operation and offer_id. An incoming offer gives you give and wants want from you. For a counter, reference the incoming offer_id and provide new terms. For an offer, specify a nonempty target participant ID and at least one item in give or want. Writing is never a trade field. In your own terms give lists your items and want lists what you ask for. Empty want means a gift. Use only item IDs and whole positive quantities."""
-_TRAVEL = """Choose travel first from available_choices. This is your single physical decision, including object use and social actions. A gesture cannot execute an action. Select the corresponding choice if desired. inventory_named lists stacks you actually carry. Give 1 sends one item directly to the named recipient with operation none. Only a confirmed transfer counts. Stay leaves your surroundings unchanged. To read, select Read and wait for the result. To write or append, select that choice and put the words in writing. For an object suggestion, put the name on the first line of writing and an optional public description on the next. Approval is required. Otherwise leave writing empty.
+_TRAVEL = """Choose travel first from available_choices. This is your single physical decision, including object use and social actions. A gesture cannot execute an action. Select the corresponding choice if desired. inventory_named lists carried supplies and visible individual copies. A copy label identifies one object. nearby_objects are not carried. Give 1 sends one item directly to the named recipient with operation none. Only a confirmed transfer counts. Stay leaves your surroundings unchanged. To read, select Read and wait for the result. To write or append, select that choice and put the words in writing. For an object suggestion, put the name on the first line of writing and an optional public description on the next. Approval is required. Otherwise leave writing empty.
 Speak at your current location before moving. Moving or sleeping ends participation. Only an offered departure can start travel. Flexible appointments are optional. Only a structured invitation admits a guest. Protect personal details and hidden items."""
 # Match only a leading speech string, optionally preceded by the complete travel
 # string. Escaped text resembling a speech field inside a label is never public.
@@ -57,7 +57,10 @@ def _projection(npc, world, people, objects, session):
         return [dict(id=k, name=names[k], quantity=n)
                 for k, n in stock.items() if k in names and n]
 
-    me["inventory_named"] = named(me.get("inventory", {}))
+    gear = npc.get("visible_gear", [])
+    me["inventory_named"] = named(me.get("inventory", {})) + gear[:16]
+    if len(gear) > 16:
+        me["additional_visible_copies"] = len(gear) - 16
     me["relationships"] = {k: v for k, v in npc.get("relationships", {}).items()
                            if not npc.get("private") or k in others}
     me["relationship_names"] = {k: v for k, v in npc.get("relationship_names", {}).items()
@@ -336,7 +339,7 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     if moves:
         system += "\n" + _TRAVEL
     if "quest_journal" in npc.get("physical", {}):
-        system += "\nYour quest_journal is verified progress. Quest offers are optional. Choose whether to accept, decline, abandon or pursue them. Use the actual transfer choice to give items. Speech alone cannot transfer an item."
+        system += "\nYour quest_journal is verified progress. Quest offers are optional. Offered requirements are previews only. met_now means a condition already holds. Accepting checks current conditions. Choose whether to accept, decline, abandon or pursue them. Use the actual transfer choice to give items. Speech alone cannot transfer an item."
     if any(op == "quest_offer" for op, _ in moves.values()):
         system += '\nTo propose a quest, select Offer quest and use writing for a JSON array of steps such as [{"kind":"visit","target":"Harbour"}]. Use names from quest_choices. Kinds: visit (target place), meet (target person), message (target person, message), obtain (item), deliver (item, target person). Use goal or speech for title.'
     if "target" in schema["properties"]:
