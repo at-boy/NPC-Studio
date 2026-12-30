@@ -404,6 +404,14 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
         system += ("\nIf you choose sleep, you will plan when to wake in a separate request. "
                    "Morning and evening are preferences. Nocturnal means awake only between sunset "
                    "and sunrise, daylight only between sunrise and sunset. Cycle has a fixed awake limit and minimum sleep.")
+    if any(op=="lore" for op,_ in moves.values()) or world.get("facts"):
+        system += ("\nTalk privately before asking or sharing. Ask requests information. Share tells your partner "
+                   "one account. Investigate examines a known account. Believe or doubt independently. Only explicit "
+                   "shares transfer knowledge. Speech alone cannot satisfy these objectives. Consider who might know.")
+    if npc.get("physical",{}).get("commissions") or any(op=="delegate" for op,_ in moves.values()):
+        system += ("\nYou can distribute commissions by talking privately and choosing Offer commission. Required "
+                   "distribution is your duty; decide how to approach eligible people. Delegate offers only the "
+                   "current step without pay. A recipient must accept. Neither speech nor an ordinary quest creates that link.")
     if npc.get("physical", {}).get("reserved_rewards"):
         system += "\nReview reserved_rewards for unpaid obligations, pickup points and previous opportunities. Only the exact action_now choice transfers the full reserved reward. Ordinary Give or trade spends personal stock and never settles a reward. Speech alone cannot transfer items. You decide whether and when to act."
     if "quest_journal" in npc.get("physical", {}):

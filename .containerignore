@@ -1,6 +1,8 @@
 *
 !Containerfile
 !requirements.txt
+!commissions.py
+!lore.py
 !quests.py
 !quest_links.py
 !server.py

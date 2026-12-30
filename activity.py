@@ -47,6 +47,7 @@ def result(d, p, s, choice, start, log, error=""):
     w = d["world"]
     kinds = dict(
         reward="Quest reward",
+        lore="Knowledge", commission="Commission", delegate="Delegation",
         quest="Quest",
         quest_offer="Quest",
         move="Movement",

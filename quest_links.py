@@ -5,6 +5,8 @@ from time import time as wall_time
 import community
 import estate
 import goods
+import commissions
+import lore
 import quests
 from domain import person, require, text, message, end
 
@@ -119,7 +121,11 @@ def heard(d, session, start, listeners=None):
                                    message=m["speech"], id=m["id"]+"/"+target))
 
 
-def describe(d, step, seen):
+def describe(d, step, seen, actor=None):
+    if step["kind"] in lore.KINDS:
+        return lore.describe(d,actor,step)
+    if step["kind"]=="recruit":
+        return dict(kind="recruit",offer=step["topic"])
     result = dict(step)
     item, target = step.get("item"), step.get("target", "")
     if item:
@@ -255,6 +261,8 @@ def add_choices(d, p, world, ids, session):
     reservations = _reward_choices(d, p, ids, session, add)
     if reservations:
         physical["reserved_rewards"] = reservations
+    commissions.add_choices(d,p,world,ids,session)
+    lore.add_choices(d,p,world,ids,session)
     records = quests.visible(d,actor)
     visible = goods.visible(d,p) if records else []
     seen = {v["id"] for v in visible}
@@ -276,11 +284,11 @@ def add_choices(d, p, world, ids, session):
             entry["payment"] = q.get("payout", {}).get("state", "unpaid")
         if q["status"] in ("offered","active"):
             if q["status"]=="active":
-                entry["next"] = describe(d,q["steps"][q["index"]],seen)
+                entry["next"] = describe(d,q["steps"][q["index"]],seen,actor)
             else:
                 requirements = entry["requirements"] = []
                 for step in q["steps"]:
-                    detail = describe(d,step,seen)
+                    detail = describe(d,step,seen,actor)
                     if own and step["kind"] in ("obtain","visit","meet"):
                         if step["kind"] == "obtain":
                             key = step["item"]

@@ -1,4 +1,5 @@
 import asyncio, sys, activity, trial
+import commissions, lore
 import quests, quest_links, routing, accounts, sky, waking
 import re
 from store import trial_time
@@ -83,7 +84,7 @@ def linked_exchanges(d, extra):
 
 def save(d, extra=None):
     key = d["world"]["id"]
-    if d.get("quests"):
+    if d.get("quests") or d["world"].get("commissions"):
         quests.advance(d)
     if extra:
         linked_exchanges(d, extra)
@@ -671,9 +672,9 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"quests","admin/quests","admin/reoffer","admin/resolve","admin/providers","admin/items","admin/grant","admin/accounts","admin/rhythm","admin/daylight","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","lore","admin/commissions","admin/quests","admin/reoffer","admin/resolve","admin/providers","admin/items","admin/grant","admin/accounts","admin/rhythm","admin/daylight","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
-                    or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon|claim|handoff)",suffix)
+                    or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon|claim|handoff|delegate)",suffix)
                 )
             )
         if not allowed:
@@ -821,6 +822,7 @@ async def state(wid: str, req: Request, username: str = ""):
         ],
         objects=w["objects"],
         user=dict(u,stock=stock(d,u),stack_ids=stack_ids(d,u)) if u else u,
+        lore=personal_lore(d,u) if u else {},
         quests=quest_links.journals(d,u["id"]) if u else [],
         quest_options=quest_links.options(d,u) if u else {},
         npcs=[
@@ -972,6 +974,7 @@ async def manage(wid: str, req: Request):
         quest_resolution_enabled=not LAB or PLAY,
         grant_enabled=not LAB or (PLAY and d["world"]["experiment"]["status"]=="running" and d["world"]["experiment"]["hours"] < d["world"]["experiment"]["duration"]),
         trial_mode=LAB,
+        phase18=commissions.admin(d),
         quests=quests.admin(d),
         quest_options=quest_links.options(d),
         local_time=scenery.current(d["world"], roads.world_now(d["world"]))[
@@ -1230,6 +1233,11 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         finally:
             if token is not None:
                 trial_time.reset(token)
+    if section=="commissions":
+        async with asynccontextmanager(player_clock)():
+            result=commissions.create(d,b)
+            save(d)
+            return result
     if section in ("quests","reoffer"):
         async with asynccontextmanager(player_clock)():
             result = quests.assign(d, b) if section=="quests" else quests.reoffer(d,b.get("id"))
@@ -1449,6 +1457,29 @@ def player(d, b):
     return u
 
 
+def personal_lore(d,u):
+    private = next((s for s in reversed(list(d["sessions"].values()))
+                    if s["status"]=="open" and not s.get("public") and not s.get("narrator")
+                    and u["id"] in s["players"] and s["location"]==u["location"]),None)
+    return dict(known=lore.known(d,u["id"]), session=private["id"] if private else "",
+                choices=lore.choices(d,u["id"],private) if private and private["id"] not in tasks else [])
+
+
+@app.post(W + "/lore", dependencies=[Depends(signed_player),Depends(player_clock)])
+async def exchange_knowledge(wid: str,b:dict):
+    d=get(wid)
+    u=player(d,b)
+    sid=text(b.get("session"),80,True)
+    s=authorize(d,sid,u["name"])
+    require(sid not in tasks and not s.get("public") and s["status"]=="open"
+            and u["id"] in s["players"] and town.together(d,s),"Reopen a private conversation",409)
+    event=lore.apply(d,u,s,b.get("target"))
+    save(d)
+    if s["active"] and event["kind"] in ("ask","share","introduce"):
+        launch(wid,s)
+    return {"ok":True}
+
+
 @app.post(W + "/quests", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def propose_quest(wid: str, b: dict):
     d = get(wid)
@@ -1462,7 +1493,10 @@ async def propose_quest(wid: str, b: dict):
 async def quest_response(wid: str, qid: str, action: str, b: dict):
     d = get(wid)
     u = player(d,b)
-    quests.respond(d, u["id"], qid, action)
+    if action=="delegate":
+        commissions.delegate(d,u["id"],qid,b.get("index"),b.get("target"))
+    else:
+        quests.respond(d, u["id"], qid, action)
     expire_replies(d)
     save(d)
     return next(q for q in quests.visible(d,u["id"]) if q["id"] == qid)
@@ -1817,8 +1851,6 @@ async def generate(wid, sid):
                 op, target = choice["selected"]
                 problem = ""
                 p = d["npcs"][key]
-                if d.get("quests"):
-                    p["quest_cursor"] = p.get("quest_cursor",0) + 1
                 p["object_cursor"] = p.get("object_cursor", 0) + sum(
                     op == "item" and not body.get("extra_gift") for op, body in inputs_menu[key].values()
                 )
@@ -1826,7 +1858,15 @@ async def generate(wid, sid):
                 p.pop("observation", None)
                 sleep.contact(d["world"], p, [*s["players"], *s["active"]])
                 try:
-                    if op == "reward":
+                    if op == "lore":
+                        lore.apply(d,p,s,target)
+                    elif op in ("commission","delegate"):
+                        require(not s.get("public") and target[-1] in s["players"]+s["active"],
+                                "Offer work in a private conversation",409)
+                        fn=commissions.offer if op=="commission" else commissions.delegate
+                        q=fn(d,key,*target)
+                        q.update(offer_session=sid,reply_until=quest_links.wall_time()+90)
+                    elif op == "reward":
                         quests.claim(d, key, target)
                     elif op == "quest":
                         quests.respond(d,key,*target)
@@ -1842,6 +1882,8 @@ async def generate(wid, sid):
                     p["observation"] = dict(
                         text=str(error.detail), group=[*s["players"], *s["active"]]
                     )
+                if d.get("quests") or d["world"].get("facts"):
+                    p["quest_cursor"] = p.get("quest_cursor",0) + 1
                 quest_links.record_reward_opportunities(d, inputs_menu[key], choice["selected"], problem)
                 if op == "private":
                     s["public"] = False
@@ -1922,7 +1964,7 @@ async def generate(wid, sid):
                 )[-3:]
                 draft = (
                     activity.narration_draft(d, s, p, before)
-                    if (s.get("ambient") or s.get("reply_to")) and op not in ("quest","quest_offer","reward") and "document" not in facts
+                    if (s.get("ambient") or s.get("reply_to")) and op not in ("quest","quest_offer","reward","commission","delegate","lore") and "document" not in facts
                     else None
                 )
                 pending_memory.append((p, row, facts, audience, draft))

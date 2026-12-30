@@ -1,6 +1,8 @@
 """Private quest journals. Only the server supplies committed transfer and speech events."""
 from copy import deepcopy
 
+import commissions
+import lore
 import community
 import estate
 import goods
@@ -37,6 +39,18 @@ def _type(d, key):
 def _step(d, raw, assignee, issuer):
     require(isinstance(raw, dict))
     kind = raw.get("kind")
+    require(isinstance(kind,str),"Choose an objective")
+    if kind in lore.KINDS or kind=="recruit":
+        require(issuer=="admin","Use an authorized social objective",403)
+        if kind=="recruit":
+            key=text(raw.get("commission"),80,True)
+            c=commissions.catalogue(d).get(key)
+            require(c and c["giver"]==assignee, "Choose a commission distributed by this giver")
+            return dict(kind=kind,commission=key,topic=c["title"])
+        step=lore.validate_step(d,raw,assignee)
+        if step.get("fact"):
+            step["topic"]=lore.describe(d,assignee,step)["topic"]
+        return step
     require(kind in ("visit", "meet", "obtain", "deliver", "message"), "Unknown quest step")
     step = {"kind": kind}
     if kind != "obtain":
@@ -291,12 +305,20 @@ def respond(d, actor, qid, action):
     require(isinstance(action, str) and action in transitions, "Unknown quest response")
     expected, status = transitions[action]
     require(q["status"] == expected, "The quest has already changed", 409)
+    if status=="active":
+        commissions.guard_accept(d,q)
+        q["accepted_at"]=now()
     if status in ("declined", "abandoned"):
         _release(d, q)
     q["status"] = status
     _record(q, "Quest accepted" if status == "active" else "Quest " + status)
     if status == "active":
-        _advance(d, q, [])
+        if q.get("policy")=="cooperative":
+            commissions.advance_team(d,commissions.catalogue(d)[q["commission"]],[])
+        else:
+            _advance(d, q, [])
+    if q.get("commission"):
+        commissions.sync(d)
     return q
 
 
@@ -311,6 +333,11 @@ def _carried(d, p, key):
 
 
 def _state_met(d, p, step):
+    if step["kind"] in lore.KINDS:
+        return lore.met(d,p["id"],step)
+    if step["kind"]=="recruit":
+        return any(q.get("commission")==step["commission"] and q["issuer"]==p["id"]
+                   and "accepted_at" in q for q in d.get("quests",{}).values())
     if step["kind"] == "visit":
         return _place(d, step["target"]) and p["location"] == step["target"]
     if step["kind"] == "meet":
@@ -362,8 +389,8 @@ def _lost_prerequisite(d, p, q):
     return None
 
 
-def _advance(d, q, events):
-    p = person(d, q["assignee"])
+def _advance(d, q, events, contributor=None):
+    p = person(d, contributor or q["assignee"])
     if not p or q["status"] != "active":
         return
     if "resume" in q:
@@ -419,7 +446,10 @@ def _advance(d, q, events):
         elif not _state_met(d, p, step):
             break
         q["index"] += 1
-        _record(q, f"Step {q['index']} complete ({kind})", evidence)
+        detail = " · " + p["name"] if contributor else ""
+        _record(q, f"Step {q['index']} complete ({kind})" + detail, evidence)
+    if contributor:
+        return
     if q["index"] == len(q["steps"]):
         _pay(d, q, q.get("reward"))
         q["status"] = "completed"
@@ -435,13 +465,17 @@ def _advance(d, q, events):
 
 def advance(d, event=None):
     """Call after a world change, before save. Never accept events from clients."""
-    changed = []
-    for q in d.get("quests", {}).values():
-        before = len(q["history"])
-        _advance(d, q, event if isinstance(event, list) else [event] if event else [])
-        if len(q["history"]) != before:
-            changed.append(q)
-    return changed
+    events = event if isinstance(event, list) else [event] if event else []
+    rows = list(d.get("quests", {}).values())
+    before = {q["id"]:len(q["history"]) for q in rows}
+    for q in rows:
+        if q.get("policy") != "cooperative":
+            _advance(d,q,events)
+    for c in d["world"].get("commissions",[]):
+        if c["policy"]=="cooperative":
+            commissions.advance_team(d,c,events)
+    commissions.sync(d)
+    return [q for q in rows if len(q["history"]) != before[q["id"]]]
 
 
 def visible(d, actor):
@@ -451,6 +485,7 @@ def visible(d, actor):
         if actor in (q["issuer"], q["assignee"]):
             entry = deepcopy(q)
             entry.pop("pledge", None)
+            entry["can_delegate"]=actor==q["assignee"] and commissions.can_delegate(d,q)
             if entry.get("payout"):
                 entry["can_handoff"] = actor == q["issuer"] and claimable(d, actor, q)
                 entry["payout"].pop("ids", None)
@@ -526,7 +561,7 @@ def reoffer(d, key):
     """Apply the current admin assignment rule once to a legacy NPC offer."""
     q = d.get("quests",{}).get(text(key,80,True))
     require(q, "Quest not found", 404)
-    require(q["issuer"]=="admin" and q["assignee"] in d["npcs"]
+    require(not q.get("commission") and q["issuer"]=="admin" and q["assignee"] in d["npcs"]
             and q["status"]=="offered", "Only pending admin offers to NPCs can be reoffered", 409)
     q.update(status="active",assigned=True)
     _record(q, "Reoffered and assigned by administrator")
