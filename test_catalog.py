@@ -102,3 +102,17 @@ def test_trial_boundaries(client, monkeypatch):
     assert client.post(ADMIN + "discoveries", json={}).status_code == 422
     w["experiment"]["hours"] = 168
     assert client.post(path, json=body).status_code == 409
+
+
+def test_promised_handoff_and_publication_keep_usable_type():
+    d = store.founding()
+    t = goods.definition(dict(name="Page", writable=True))
+    d["world"]["objects"].append(t)
+    page = goods.create(d, dict(type=t["id"], holder="place:"))
+    step = dict(kind="deliver_document", item=page["id"])
+    d["quests"] = {"q": dict(status="active", steps=[step])}
+    with pytest.raises(HTTPException):
+        catalog.guard_type(d, [page], dict(t, tradeable=False))
+    step.update(kind="publish", target="dock")
+    with pytest.raises(HTTPException):
+        catalog.guard_type(d, [page], dict(t, portable=False))

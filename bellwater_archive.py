@@ -46,10 +46,12 @@ def _archive(d, w):
     people["Fia"]["knowledge"] += " You once reset a page in the night ferry register under pressure."
 
     def prop(name, site, note=None, facts=(), offers=(), *, hidden=False, fixed=False):
-        kind = goods.definition(dict(name=name, writable=note is not None, portable=not fixed, unique=True))
+        # Object types are public. Keep the names of concealed copies on the instances.
+        public_name = ("Folded paper" if site == "hall" else "Pocket notebook") if hidden else name
+        kind = goods.definition(dict(name=public_name, writable=note is not None, portable=not fixed, unique=True))
         w["objects"].append(kind)
         obj = goods.create(d, dict(type=kind["id"], holder="place:" + site, text=note or "",
-                                  visibility="hidden" if hidden else "visible"))
+                                  title=name if hidden else "", visibility="hidden" if hidden else "visible"))
         if facts or offers:
             links.append(dict(item=obj["id"], kind="examine" if note is None else "read",
                               facts=list(facts), commissions=list(offers)))

@@ -110,5 +110,11 @@ def guard_type(d, owned, updated):
     require(not actions or not updated["consumable"], "Preserve quest and discovery objects", 409)
     require(updated["writable"] or not actions & {"read", "document", "publish", "deliver_document"},
             "This object must remain writable", 409)
-    require(updated["portable"] or "deliver_document" not in actions,
-            "This document must remain portable for delivery", 409)
+    require("deliver_document" not in actions or (updated["portable"] and updated["tradeable"]),
+            "This document must remain transferable for delivery", 409)
+    if not updated["portable"] and "publish" in actions:
+        for work in _live_work(d):
+            for step in work["steps"]:
+                if step["kind"] == "publish" and step["item"] in keys:
+                    require(d["items"][step["item"]]["holder"] == "place:" + step["target"],
+                            "The publication must be movable to its destination", 409)
