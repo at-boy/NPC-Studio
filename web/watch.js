@@ -53,7 +53,8 @@ function render(){
   const {hours,duration,status}=data.experiment;
   $("status").textContent=status;
   $("status").dataset.status=status;
-  $("time").textContent=day(data.now)+" · "+stamp(data.now)+" world time";
+  $("time").textContent=day(data.now)+" · "+stamp(data.now)+" world time · "+data.sky.phase;
+  document.body.dataset.phase=data.sky.phase;
   const total=Math.ceil(duration/24);
   $("day").textContent="Day "+Math.min(total,Math.floor(hours/24)+1)+" of "+total;
   $("hours").textContent=hours+" / "+duration+" hours";

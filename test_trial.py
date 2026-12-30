@@ -39,6 +39,10 @@ def test_seven_days(tmp_path, monkeypatch, step):
 
     monkeypatch.setattr(server.experience, "select", skip)
     monkeypatch.setattr(server.engine, "decide", decide)
+    async def rise(*args):
+        return dict(rise=True, hours=0, reason="Begin my day")
+
+    monkeypatch.setattr(server.waking, "decide", rise)
     monkeypatch.setattr(server.sleep, "reflect", reflect)
     with TestClient(server.app) as c:
         assert c.post(W + "/admin/think", json={}).status_code == 403

@@ -38,6 +38,9 @@ async def settle(d, api):
     ]
     for i in range(0, len(waiting), 3):
         await asyncio.gather(*(api.reflect_once(d, p) for p in waiting[i : i + 3]))
+    checks = list(api.wake_candidates(d))
+    for i in range(0, len(checks), 3):
+        await asyncio.gather(*(api.wake_once(d, p) for p in checks[i : i + 3]))
 
 
 async def player_window(d, api):

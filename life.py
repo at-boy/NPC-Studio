@@ -6,11 +6,15 @@ import estate
 import goods
 import roads
 import sleep
+import waking
+import sky
 from domain import available_npc, person, require, text
 from store import uid, now
 
 
 def initialize(d):
+    d["world"]["model_waking"] = True
+    d["world"].setdefault("daylight", sky.DEFAULT.copy())
     d.setdefault("items", {})
     for p in d["npcs"].values():
         init_npc(d["world"], p)
@@ -19,6 +23,7 @@ def initialize(d):
 def init_npc(w, p):
     if "clock_real" not in w:
         roads.init(w)
+    p["rhythm"] = sleep.profile(p)
     p.setdefault("status", "released")
     p.setdefault("home", "")
     p.setdefault("proposal", None)
@@ -162,6 +167,7 @@ def can_wake(w, p):
     return (
         p.get("wakeable", False)
         and p.get("condition", {}).get("state") == "sleeping"
+        and not p["condition"].get("wake_requested")
         and sleep.aboard(w, p)
     )
 
@@ -205,6 +211,8 @@ def options(d, p, s, ids, world):
     p["physical"] = dict(
         state=state,
         fatigue=round(fatigue, 2),
+        rhythm=sleep.profile(p),
+        appointments=waking.appointments(w, p, roads.world_now(w))[:4],
         home="assigned" if p.get("home") else "private quarters",
         aboard=sleep.aboard(w, p),
     )
@@ -222,6 +230,10 @@ def options(d, p, s, ids, world):
             ),
             "sleep",
         )
+    if not sleep.can_sleep(w, p):
+        for label, (op, _) in list(actions.items()):
+            if op == "sleep":
+                del actions[label]
     if not p.get("item_proposal"):
         add("Suggest a new object for admin approval", "suggest")
     for i in s["players"]:
@@ -232,7 +244,7 @@ def options(d, p, s, ids, world):
             add("End the visit of " + u["name"], "dismiss", i)
     for other in d["npcs"].values():
         if other.get("location") == p["location"] and can_wake(w, other):
-            add("Wake " + other["name"], "wake", other["id"])
+            add("Ask to wake " + other["name"], "wake", other["id"])
     p["recollections"] = sleep.recall(p, ids, bool(s.get("public")))
     observed = p.pop("observation", None)
     if observed and (
@@ -309,7 +321,8 @@ def apply(d, p, s, op, target, choice):
                         and v.get("owner") in ("", p["id"])
                     ]
                 )
-        sleep.begin(w, p, op, comfort)
+        sleep.begin(w, p, op, comfort, hours=choice.get("sleep_hours") if op == "sleep" else None,
+                    reason=choice.get("wake_reason", "") if op == "sleep" else "")
         if op == "sleep":
             choice["leave"] = True
     elif op == "suggest":
@@ -332,6 +345,7 @@ def apply(d, p, s, op, target, choice):
             409,
         )
         sleep.wake(w, q)
+        q["revision"] = uid()
     elif op == "item":
         body = dict(target)
         if body["op"] in ("write", "append"):

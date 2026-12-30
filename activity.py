@@ -2,6 +2,7 @@
 
 from zoneinfo import ZoneInfo
 import roads
+import sky
 import community
 from domain import message
 from store import uid
@@ -68,6 +69,8 @@ def result(d, p, s, choice, start, log, error=""):
         outcome = p.get("observation", {}).get("text", "").split("\n")[0]
     elif op == "sleep":
         outcome = "Sleeping at " + place(w, p["location"])
+        if choice.get("wake_reason"):
+            outcome += "\nWake plan: " + choice["wake_reason"]
     elif op == "move":
         outcome = "Arrived at " + place(w, p["location"])
     elif op == "depart":
@@ -83,7 +86,7 @@ def result(d, p, s, choice, start, log, error=""):
         outcome = {
             "invite": "Invited ",
             "dismiss": "Ended visit of ",
-            "wake": "Awakened ",
+            "wake": "Requested a wake check for ",
         }[op] + other
     if error:
         outcome = "Not completed · " + error
@@ -208,6 +211,7 @@ def snapshot(d, busy):
             for k in ("start", "hours", "duration", "status", "step")
         },
         now=local(w),
+        sky=sky.phase(w, roads.world_now(w)),
         residents=residents,
         places=[dict(id="", name="Town Square")]
         + [dict(id=l["id"], name=l["name"]) for l in w["locations"]],

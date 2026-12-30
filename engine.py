@@ -84,21 +84,27 @@ def _projection(npc, world, people, objects, session):
     if session.get("ambient"):
         context["available_listeners"].extend(session.get("local_listeners", []))
     if "physical" in me:
+        rhythm = me["physical"].get("rhythm", {})
+        rate = 100 / rhythm.get("awake_hours", 20)
+        recovery = 100 / rhythm.get("sleep_hours", 8)
         context["fatigue_rules"] = dict(
             scale="0 rested to 100 forced sleep",
-            awake_per_hour=5,
+            awake_per_hour=round(rate, 3),
             rest="1 hour, recovers 10 points",
-            sleep="8 hours, recovers 12.5 points per hour",
+            sleep=f"Recover {recovery:.3g} points/hour. Decide at wake checks.",
             comfort="Comfort increases recovery, never below zero fatigue.",
         )
+        cycle = rhythm.get("kind") == "cycle"
+        if cycle:
+            context["fatigue_rules"]["rest"] = "One hour resting still counts toward your fixed active limit."
         step = world.get("experiment", {}).get("step", world.get("idle_minutes",30)/60 if world.get("autonomous") else None)
         fatigue = me["physical"].get("fatigue", 0)
         if me["physical"].get("state","awake") == "awake":
             context["fatigue_rules"].update(
-                minutes_until_exhaustion=round(max(0, 100-fatigue)*12),
-                fatigue_in_30_minutes=min(100, fatigue+2.5),
-                after_one_hour_rest=max(0, fatigue-10),
-                after_eight_hours_sleep=max(0, fatigue-100),
+                minutes_until_exhaustion=round(max(0, 100-fatigue)*60/rate),
+                fatigue_in_30_minutes=min(100, fatigue+rate/2),
+                after_one_hour_rest=min(100, fatigue+rate) if cycle else max(0, fatigue-10),
+                after_eight_hours_sleep=max(0, fatigue-8*recovery),
             )
         if step:
             legacy = world.get("experiment") and step >= 1
@@ -106,7 +112,7 @@ def _projection(npc, world, people, objects, session):
             context["free_turns"] = dict(
                 minimum_interval_hours=step,
                 scheduling="One initiator per location at a time. Busy periods delay free turns. Replies may happen immediately.",
-                fatigue_after_plain_rest_at_earliest_next_batch=min(100,max(0,me["physical"].get("fatigue",0) - 10) + 5 * awake_after_rest),
+                fatigue_after_plain_rest_at_earliest_next_batch=min(100, (fatigue+rate if cycle else max(0, fatigue-10)) + rate * awake_after_rest),
             )
     # Keep newest evidence, never discard administrator rules or the latest turn.
     while len(_json(context)) > 12000:
@@ -177,6 +183,13 @@ def _decision(raw, schema, pending):
             raise ValueError("Invalid writing")
         obj["writing"].encode("utf-8")
         result["writing"]=obj["writing"]
+    if "sleep_hours" in props:
+        hours, reason = obj["sleep_hours"], obj["wake_reason"]
+        if (type(hours) not in (int, float) or not 0 <= hours <= 240
+                or not isinstance(reason, str) or len(reason) > 300):
+            raise ValueError("Invalid sleep plan")
+        reason.encode()
+        result.update(sleep_hours=hours, wake_reason=reason.strip())
     result["trade"] = None
     operation = obj["operation"]
     if operation == "none":
@@ -338,6 +351,16 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     system = role + "\nWorld rules: " + world.get("rules", "") + "\nCharacter rules: " + npc.get("rules", "")
     if moves:
         system += "\n" + _TRAVEL
+    plan = any(op == "sleep" for op, _ in moves.values())
+    if plan:
+        schema["properties"].update(sleep_hours=dict(type="number",minimum=0,maximum=240),
+                                    wake_reason=dict(type="string"))
+        schema["required"].extend(["sleep_hours","wake_reason"])
+        system += ("\nIf choosing sleep, choose sleep_hours (0.5 to 240) until your intended wake time "
+                   "and a short wake_reason based on your own aims, rhythm, local time and appointments. "
+                   "Otherwise use 0 and an empty string. You can reconsider at a wake check. "
+                   "Morning and evening are preferences. Nocturnal means awake only between sunset "
+                   "and sunrise, daylight only between sunrise and sunset. Cycle has a fixed awake limit and minimum sleep.")
     if "quest_journal" in npc.get("physical", {}):
         system += "\nYour quest_journal is verified progress. Quest offers are optional. Offered requirements are previews only. met_now means a condition already holds. Accepting checks current conditions. Choose whether to accept, decline, abandon or pursue them. Use the actual transfer choice to give items. Speech alone cannot transfer an item."
     if any(op == "quest_offer" for op, _ in moves.values()):
@@ -359,7 +382,14 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     if session.get("ambient"):
         system += "\nThis is a free moment. A Talk privately choice addresses only that person. Otherwise speech is public. Do not invent a listener."
     await _generate(npc,providers,context,schema,system,partial,log,transport)
-    return _decision(log["response"], schema, context["pending"])
+    choice = _decision(log["response"], schema, context["pending"])
+    if plan and moves[choice["travel"]][0] == "sleep":
+        if choice["sleep_hours"] < 0.5 or not choice["wake_reason"]:
+            raise ValueError("Sleeping requires an intended duration and wake reason")
+    else:
+        choice.pop("sleep_hours", None)
+        choice.pop("wake_reason", None)
+    return choice
 
 
 async def narrate(world,scene,messages,providers,partial,log,*,transport=None):

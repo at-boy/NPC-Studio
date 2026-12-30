@@ -59,10 +59,18 @@ def test_locks_and_appointments(client, monkeypatch):
     p["schedule"] = [dict(time="00:00", minutes=1440, mandatory=True, location="inn")]
     c.post(W + "/admin/npcs", json=p).raise_for_status()
     assert c.get(W + "/admin/state").json()["npcs"][0]["location"] == "deck"
-    # At exactly 48 hours the second exhaustion sleep begins. Check while awake.
+    # No automatic wake after a long gap. The next valid model choice
+    # allows mandatory travel after the vessel has reached port.
+    async def rise(*args):
+        return dict(rise=True, hours=0, reason="Attend my appointment")
+    monkeypatch.setattr(server.waking, "decide", rise)
     future = datetime.now(timezone.utc) + timedelta(hours=47)
     monkeypatch.setattr(roads, "_real", lambda: future)
     move(c, A, "pier")
+    d = server.worlds["default"]
+    actor = d["npcs"][p["id"]]
+    assert actor["condition"]["state"] == "sleeping"
+    c.portal.call(server.wake_once, d, actor)
     assert c.get(W + "/admin/state").json()["npcs"][0]["location"] == "inn"
 
 

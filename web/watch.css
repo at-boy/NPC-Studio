@@ -60,3 +60,9 @@ article p{color:#494c4c}
  article{grid-template-columns:58px minmax(0,1fr)}
  time{font-size:18px}
 }
+
+body[data-phase="day"] header{background:linear-gradient(115deg,#18334b,#457c89)}
+body[data-phase="dawn"] header{background:linear-gradient(115deg,#282846,#ac6261)}
+body[data-phase="dusk"] header{background:linear-gradient(115deg,#282438,#8c4937)}
+body[data-phase="night"] header{background:linear-gradient(115deg,#0d1728,#21304b)}
+body[data-phase="night"] .scene circle{fill:#d7dfef;r:30px}

@@ -1,5 +1,5 @@
 import asyncio, sys, activity, trial
-import quests, quest_links, routing, accounts
+import quests, quest_links, routing, accounts, sky, waking
 import re
 from store import trial_time
 from fastapi import Depends
@@ -13,7 +13,7 @@ import os
 import secrets
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from time import time
 
@@ -57,6 +57,7 @@ DEFAULT = dict(
 tasks, streams, automatic, tokens, failures = {}, {}, set(), {}, {}
 cache = {}
 reviews = {}
+wake_checks = set()
 background = set()
 
 
@@ -322,6 +323,63 @@ async def reflect_once(d, p):
         logging.warning("Sleep reflection skipped or failed for %s", p["id"])
 
 
+def wake_candidates(d):
+    for p in d["npcs"].values():
+        key = p["id"]
+        if (p.get("status") == "released" and key not in reviews
+                and key not in d.get("_remembering", ()) and waking.signals(d["world"], p)[0]):
+            yield p
+
+
+async def wake_once(d, p):
+    w, key = d["world"], p["id"]
+    triggers, meetings = waking.signals(w, p)
+    if not triggers or key in reviews or key in occupied(d):
+        return
+    reviews[key] = asyncio.current_task()
+    wake_checks.add(key)
+    version = p.get("revision")
+    c = p["condition"]
+    log = dict(id=uid(), npc=key, session="", time=now(), world_time=activity.local(w),
+               purpose="wake", status="cancelled", triggers=triggers)
+    summary = "Wake check interrupted"
+    try:
+        choice = await waking.decide(deepcopy(w), deepcopy(p), triggers,
+                                     routing.plan(providers, "autonomous"), log)
+        require(d["npcs"].get(key) is p and p.get("revision") == version
+                and p["condition"] is c and sleep.can_rise(w, p),
+                "Sleep changed during wake check", 409)
+        sleep.resolve(w, p, **choice)
+        c.pop("retry_wake", None)
+        c["checked_meetings"] = (c.get("checked_meetings", []) + meetings)[-32:]
+        p["revision"] = uid()
+        if choice["rise"]:
+            summary = "Woke up"
+            p.pop("idle_since", None)
+            # A sleeper's slot was reserved at the end of the prior trial step.
+            served = w.get("experiment", {}).get("served", [])
+            if key in served:
+                served.remove(key)
+        else:
+            summary = "Chose to keep sleeping"
+        log.update(status="complete", decision=choice)
+    except Exception as error:
+        log.update(status="failed", error=str(error))
+        summary = "Wake check failed"
+        if p.get("revision") == version and c["state"] == "sleeping":
+            c["retry_wake"] = (roads.world_now(w) + timedelta(minutes=5)).isoformat()
+    finally:
+        reviews.pop(key, None)
+        wake_checks.discard(key)
+        d["logs"][log["id"]] = {k: log[k] for k in ("id", "npc", "time", "session", "status", "purpose")}
+        activity.record(d, "Sleep", summary, ", ".join(triggers) + "\n" +
+                        log.get("decision", {}).get("reason", log["status"]),
+                        p=p, location=p["location"], log=log["id"], failed=log["status"]!="complete")
+        save(d, {f"worlds/{w['id']}/model-logs/{log['id']}.json": log})
+    if c["state"] == "awake":
+        advance_clock(d)
+
+
 def advance_clock(d):
     w = d["world"]
     old = len(w["journeys"])
@@ -348,16 +406,19 @@ def advance_clock(d):
     for p in d["npcs"].values():
         if p.get("status") == "draft":
             continue
-        if any(s["status"]=="open" and p["id"] in s["active"] and quest_links.waiting(d,s,p["id"])
-               for s in d["sessions"].values()):
-            continue
+        waiting = any(s["status"]=="open" and p["id"] in s["active"] and quest_links.waiting(d,s,p["id"])
+                      for s in d["sessions"].values())
+        if p["condition"].get("wake_requested") and not sleep.aboard(w, p):
+            p["condition"].pop("wake_requested")
+            p["revision"] = uid()
+            changed = True
         before = p["location"], available_npc(p)
         previous = p["condition"]["state"]
         if sleep.advance(w, p):
             state = p["condition"]["state"]
             if previous != state:
                 summary = (
-                    "Fell asleep from exhaustion"
+                    "Fell asleep · " + p["sleep_history"][-1].get("cause", "exhaustion")
                     if state == "sleeping"
                     else ("Woke up" if previous == "sleeping" else "Finished resting")
                 )
@@ -383,7 +444,7 @@ def advance_clock(d):
             if before != (p["location"], available_npc(p)):
                 p["revision"] = uid()
                 release(d, p["id"])
-        if not available_npc(p):
+        if waiting or not available_npc(p):
             continue
         appt = roads.appointment(w, p)
         if appt and appt["mandatory"] and p["location"] != appt["location"]:
@@ -489,8 +550,14 @@ async def cleanup():
                         ),
                         None,
                     )
+                    operation = reflect_once
+                    if not sleeper and (w["speed"] > 0 or any(
+                            n["condition"].get("wake_requested") for n in d["npcs"].values() if n.get("condition"))):
+                        sleeper = next((p for p in wake_candidates(d) if w["speed"] > 0
+                                        or p["condition"].get("wake_requested")), None)
+                        operation = wake_once
                     if sleeper:
-                        worker = asyncio.create_task(reflect_once(d, sleeper))
+                        worker = asyncio.create_task(operation(d, sleeper))
                         background.add(worker)
                         worker.add_done_callback(background.discard)
                 dispatch_idle(d)
@@ -582,7 +649,7 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"quests","admin/quests","admin/reoffer","admin/providers","admin/items","admin/grant","admin/accounts","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","admin/quests","admin/reoffer","admin/providers","admin/items","admin/grant","admin/accounts","admin/rhythm","admin/daylight","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
                     or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon)",suffix)
                 )
@@ -823,6 +890,8 @@ def character_board(d):
     def current(key, n):
         state = n.get("condition", {}).get("state")
         if key in reviews:
+            if key in wake_checks:
+                return "Deciding whether to wake"
             return "Reflecting during sleep" if state == "sleeping" else "Designing a home"
         if n.get("status") == "draft":
             return "Draft"
@@ -851,11 +920,11 @@ def character_board(d):
         if root.startswith("person:") and root[7:] in counts:
             counts[root[7:]] += 1
     w = d["world"]
-    return dict(at=activity.local(w), trial=w.get("experiment", {}).get("status"),
+    return dict(at=activity.local(w), sky=sky.phase(w, roads.world_now(w)), trial=w.get("experiment", {}).get("status"),
                 rows=[dict(id=k, name=n["name"], status=n.get("status"),
-                           current=current(k, n), last=latest.get(k),
+                           current=current(k, n), last=latest.get(k), rhythm=sleep.profile(n),
                            location=activity.place(w, n.get("location", "")),
-                           condition=n.get("condition", {}), inventory=counts[k],
+                           condition=waking.display_condition(w, n), inventory=counts[k],
                            appointments=len(n.get("schedule", [])),
                            memories=len(n.get("memories", [])),
                            relationships=len(n.get("relationships", {})))
@@ -877,6 +946,7 @@ async def manage(wid: str, req: Request):
         world=d["world"],
         timeline=d.get("timeline", []),
         character_board=character_board(d),
+        rhythm_editable=not LAB or PLAY,
         grant_enabled=not LAB or (PLAY and d["world"]["experiment"]["status"]=="running" and d["world"]["experiment"]["hours"] < d["world"]["experiment"]["duration"]),
         trial_mode=LAB,
         quests=quests.admin(d),
@@ -891,7 +961,7 @@ async def manage(wid: str, req: Request):
         accounts=players.overview(d),
         accounts_editable=not LAB or PLAY,
         users=list(d["users"].values()),
-        npcs=[dict(p, busy=p["id"] in busy) for p in d["npcs"].values()],
+        npcs=[dict(p, busy=p["id"] in busy, condition=waking.display_condition(d["world"], p)) for p in d["npcs"].values()],
         logs=[log_summary(wid, row) for row in d["logs"].values()],
         sessions=[town.display(d, s, None, view) for s in d["sessions"].values()],
     )
@@ -1082,6 +1152,45 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     d = get(wid)
     w = d["world"]
     result = {}
+    if section in ("rhythm", "daylight"):
+        if section == "rhythm":
+            p = resident(d, b)
+            require(p["id"] not in occupied(d) and p["id"] not in reviews,
+                    "Wait for the current turn to finish", 409)
+            require({"kind","awake_hours","sleep_hours","preference"} <= b.keys(),
+                    "Incomplete sleep pattern")
+            rhythm = sleep.profile({"rhythm": b})
+            if p.get("status") == "released":
+                sleep.advance(w, p, exact=True)
+                c = p["condition"]
+                allowed = sleep.can_rise(w, p)
+                previous = sleep.profile(p)
+                if (rhythm["kind"] == "cycle" and c["state"] != "sleeping"
+                        and (previous["kind"] != "cycle" or previous["awake_hours"] != rhythm["awake_hours"])):
+                    c["awake_since"] = roads.world_now(w).isoformat()
+                    c["fatigue"] = 0
+            p["rhythm"] = rhythm
+            if p.get("status") == "released":
+                sleep.reconfigure(w, p, allowed)
+            p["revision"] = uid()
+            activity.record(d, "Sleep", "Administrator changed sleep pattern", rhythm["kind"], p=p)
+        else:
+            config = sky.validate(b)
+            require(not (d["npcs"].keys() & reviews) and not (d["sessions"].keys() & tasks.keys()),
+                    "Wait for active model calls before changing daylight", 409)
+            affected = [n for n in d["npcs"].values() if n.get("status") == "released"
+                        and sleep.profile(n)["kind"] in ("daylight", "nocturnal")]
+            for n in affected:
+                sleep.advance(w, n, exact=True)
+            allowed = [sleep.can_rise(w, n) for n in affected]
+            w["daylight"] = config
+            for n, prior in zip(affected, allowed):
+                sleep.reconfigure(w, n, prior)
+            activity.record(d, "World", "Administrator changed daylight",
+                            config["sunrise"] + " to " + config["sunset"])
+        advance_clock(d)
+        save(d)
+        return {}
     if section == "accounts":
         return players.administer(d, b, save)
     if section in ("quests","reoffer"):
@@ -1361,10 +1470,10 @@ async def wake(wid: str, b: dict):
         409,
     )
     sleep.wake(d["world"], p)
-    activity.record(d, "Sleep", "Crew member awakened", "Awakened by " + u["name"], p=p)
+    activity.record(d, "Sleep", "Crew wake requested", "Requested by " + u["name"], p=p)
     p["revision"] = uid()
     save(d)
-    return dict(awake=True)
+    return dict(awake=False, requested=True)
 
 
 @app.post(W + "/interact", dependencies=[Depends(signed_player), Depends(player_clock)])

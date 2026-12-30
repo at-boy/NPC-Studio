@@ -1,6 +1,7 @@
 """Public scenery is evaluated from the clock, never from private character records."""
 
 import re
+import sky
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -113,6 +114,7 @@ def current(w, instant=None):
         timezone=w["timezone"],
         locations=w["locations"],
         events=active,
+        sky=sky.phase(w, utc),
         local_time=local.isoformat(timespec="minutes"),
     )
 
@@ -148,6 +150,7 @@ def scene(w, location, narrator=False, instant=None):
         description=w["description"],
         environment=w["environment"],
         local_time=public["local_time"],
+        sky=public["sky"],
         timezone=w["timezone"],
         location=describe(places[location]) if location else None,
         happening_now=[
