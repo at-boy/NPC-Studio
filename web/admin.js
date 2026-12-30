@@ -410,7 +410,7 @@ function worldEditor(body,w){
       <h2>Time and activity</h2>
       <div class="grid">
         ${field("speed","World speed · multiple of real time",w.speed??1,"number","required min=0.1 max=1000 step=any")}
-        ${field("conversation_limit","Spontaneous private chat · maximum speaker turns",w.conversation_limit??12,"number","required min=3 max=100 step=1")}
+        <p class="hint">Spontaneous conversations have no turn limit. Participants decide when to leave.</p>
         ${field("idle_minutes","Idle time per resident · world minutes",w.idle_minutes??30,"number","required min=1 max=1440 step=1")}
       </div>
       ${check("autonomous","Allow autonomous NPC decisions in the background",w.autonomous!==false)}
@@ -1186,7 +1186,7 @@ function showSession(){
   const lines=s.messages.map(m=>`<article class="card"><strong>${esc(m.name)}</strong> · <small>${esc(when(m.time))}</small><p><em>${esc(m.action)}</em></p><p>${esc(m.speech)}</p></article>`);
   for(const [id,text] of Object.entries(s.partial||{}))lines.push(empty(passport(id)+" · Draft · "+text));
   $("#body").innerHTML=`<div class="inline">${controls.join("")}</div><h2>${esc(sessionName(s))}</h2>
-    <p>${s.running?"Running":s.busy?"Thinking…":esc(s.status)} · Round ${s.round}${s.username||s.narrator||s.public?"":" / "+s.max_rounds}${s.narrator?" · Narrated scene":" · Present NPCs · "+esc(s.active.map(passport).join(", ")||"None")}</p>
+    <p>${s.running?"Running":s.busy?"Thinking…":esc(s.status)} · Round ${s.round}${s.username||s.narrator||s.public||!s.max_rounds?"":" / "+s.max_rounds}${s.narrator?" · Narrated scene":" · Present NPCs · "+esc(s.active.map(passport).join(", ")||"None")}</p>
     ${s.public&&!s.room?empty("Players present here may observe this conversation in read-only mode."):""}
     ${s.error?empty(s.error):""}
     ${s.offers.map(o=>empty(passport(o.sender)+" → "+passport(o.target)+" · "+quantities(o.give)+" for "+quantities(o.want)+" · "+o.status)).join("")}
@@ -1822,7 +1822,7 @@ async function save(form){
   if(kind==="locations"||kind==="events"||kind==="routes")return applyLore(kind,body);
   if(kind==="create"&&!canLeave())return;
   if(kind==="world"){
-    body={...body,...draft,autonomous:fd.has("autonomous"),speed:Number(body.speed),idle_minutes:Number(body.idle_minutes),conversation_limit:Number(body.conversation_limit)};
+    body={...body,...draft,autonomous:fd.has("autonomous"),speed:Number(body.speed),idle_minutes:Number(body.idle_minutes)};
     const fresh=await request(base()+"state");
     if(Object.keys(body).some(k=>JSON.stringify(fresh.world[k])!==JSON.stringify(data.world[k]))){
       throw Error("The world changed while you were editing. Copy your changes and refresh.");

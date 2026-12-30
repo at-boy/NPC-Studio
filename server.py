@@ -174,7 +174,7 @@ def expire():
     for d in worlds.values():
         for s in d["sessions"].values():
             if (
-                limit > 0 and not LAB
+                limit > 0 and not LAB and not s.get("reply_to")
                 and s["status"] == "open"
                 and s["id"] not in tasks
                 and not any(quest_links.waiting(d,s,i) for i in s["active"])
@@ -656,6 +656,10 @@ async def lifespan(app):
             trial.run(worlds["default"], sys.modules[__name__])
         )
     else:
+        for wid, d in worlds.items():
+            for s in d["sessions"].values():
+                if s["status"] == "open" and s.get("reply_to") and not s.get("paused"):
+                    launch(wid, s, True)
         worker = asyncio.create_task(cleanup())
     reply_worker = asyncio.create_task(reply_timer())
     yield
@@ -1461,8 +1465,6 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         revised = scenery.validate(w, b, d["sessions"].values())
         interval = b.get("interval", w["interval"])
         enabled = b.get("autonomous", w["autonomous"])
-        limit = b.get("conversation_limit", w.get("conversation_limit", 12))
-        require(type(limit) == int and 3 <= limit <= 100, "Use 3 to 100 speaker turns")
         minutes = b.get("idle_minutes", w.get("idle_minutes", 30))
         require(type(minutes) == int and 1 <= minutes <= 1440, "Use 1 to 1440 world minutes")
         require(
@@ -1483,7 +1485,7 @@ async def edit(wid: str, section: str, b: dict, req: Request):
             "Vehicles cannot arrive inside a home",
         )
         w.update(candidate["world"])
-        w.update(**revised, interval=interval, autonomous=enabled, idle_minutes=minutes, conversation_limit=limit)
+        w.update(**revised, interval=interval, autonomous=enabled, idle_minutes=minutes)
         advance_clock(d)
         labels = {p["id"]: p["name"] for p in w["locations"]}
         for s in d["sessions"].values():
@@ -1785,6 +1787,8 @@ async def generate(wid, sid):
         while True:
             d = get(wid)
             s = session(d, sid)
+            if s["status"] != "open":
+                return
             instant = roads.world_now(d["world"])
             # A settings edit applies to the next round, including its linked memories.
             config = providers
@@ -1891,7 +1895,11 @@ async def generate(wid, sid):
                     )
                 if s.get("room"):
                     s["active"] = []
-                if s.get("ambient") or s.get("reply_to"):
+                if LAB and s.get("reply_to"):
+                    # An unavailable model did not decide to leave. Keep the
+                    # same speaker for the next trial instant, without a loop.
+                    s.setdefault("dialogue_turns", {})[ids[0]] = d["world"]["clock_world"]
+                elif s.get("ambient") or s.get("reply_to"):
                     end(s)
                 s["error"] = (
                     "Generation failed. No replies committed. See administrator model logs."
@@ -1983,8 +1991,7 @@ async def generate(wid, sid):
                     s["active"].append(target)
                     s["npcs"].append(target)
                     automatic.add(sid)
-                    s.update(ambient=False, reply_to=target,
-                             max_rounds=d["world"].get("conversation_limit", 12))
+                    s.update(ambient=False, reply_to=target, max_rounds=0)
                 if op in ("depart", "move"):
                     try:
                         require(not employment.locked(d["world"], p), "Required work shift", 409)
@@ -2059,6 +2066,12 @@ async def generate(wid, sid):
             quest_links.finish_departures(d,s)
             if s.get("reply_to"):
                 s.setdefault("heard_until", {})[ids[0]] = before
+                # Save the *next* speaker in the same commit as the action.
+                # A restart during memory generation must not replay this turn.
+                if len(s["active"]) == 2:
+                    s["reply_to"] = next(k for k in s["active"] if k != ids[0])
+                    if LAB:
+                        s.setdefault("dialogue_turns", {})[ids[0]] = d["world"]["clock_world"]
             s["round"] += 1
             s["updated"] = now()
             streams[sid] = {}
@@ -2103,9 +2116,7 @@ async def generate(wid, sid):
                     end(s)
                     save(d)
                     return
-                s["reply_to"] = next(k for k in s["active"] if k != ids[0])
-                if sid not in automatic:
-                    save(d)
+                if sid not in automatic or (LAB and not trial.reply_due(d, s)):
                     return
                 continue
             if sid not in automatic or s["status"] == "ended":
@@ -2139,6 +2150,8 @@ async def generate(wid, sid):
 def launch(wid, s, run=False):
     sid = s["id"]
     s["error"] = ""
+    if s.get("reply_to") and not LAB:
+        s["paused"] = not run
     if run:
         automatic.add(sid)
     tasks[sid] = asyncio.create_task(generate(wid, sid))
@@ -2154,6 +2167,8 @@ def launch(wid, s, run=False):
 def stop(d, s, op):
     sid = s["id"]
     automatic.discard(sid)
+    if s.get("reply_to") and op == "pause":
+        s["paused"] = True
     if op != "pause" and sid in tasks:
         tasks[sid].cancel()
         if s.get("room"):

@@ -18,7 +18,7 @@ A character can refer to other users when relevant unless its rules forbid it. B
 
 An NPC can occupy only one active session within a world. A user can talk to one NPC or a group. An admin can convene two or more NPCs without a user. Each model independently chooses whether to speak, perform a narrated action, remain silent or leave. Leaving frees that NPC immediately.
 
-NPC-only sessions support manual stepping and autonomous play with a configurable round limit. Record real-world timestamps in UTC and display them in local time. Give characters a sense of elapsed time since prior meetings. Reserve fictional calendars for later.
+Administrator-staged NPC sessions support manual stepping and autonomous play with a configurable round limit. Spontaneous conversations have no turn limit. Record real-world timestamps in UTC and display them in local time. Give characters a sense of elapsed time since prior meetings. Reserve fictional calendars for later.
 
 ## Dialogue, actions and possessions
 
@@ -119,7 +119,7 @@ While underway, passengers can move among rooms aboard. Nobody can cross the bou
 
 Public chat is heard by people present in that location. An arriving player sees new messages. Private chat can include nearby players, NPCs or both. Moving away retains witnessed history. Public NPC meetings convened by an administrator can be watched. Trading uses private character sessions. All conversations are visible to admins. Usernames remain the only sign-in credential and are visible to nearby players, so use a trusted network.
 
-An open player client signals presence by polling the world. Presence expires after 45 seconds. With nobody online in a world, the default is one free NPC turn every 180 real seconds. Set this in **World** or use **Activity → Take one turn**. A character can remain still, move, depart, speak publicly or address another free NPC privately. A private approach allows a bounded reply. Appointments and scheduled journeys run even with background decisions disabled. History and model logs grow with each turn.
+An open player client signals presence by polling the world. Presence expires after 45 seconds. With nobody online in a world, the default is one free NPC turn every 180 real seconds. Set this in **World** or use **Activity → Take one turn**. A character can remain still, move, depart, speak publicly or address another free NPC privately. A private approach starts an alternating conversation. Appointments and scheduled journeys run even with background decisions disabled. History and model logs grow with each turn.
 
 ### API additions
 
@@ -190,7 +190,7 @@ Each resident sees current fatigue, approximate minutes until exhaustion, the co
 
 ## Spontaneous private conversations
 
-After one resident approaches another, speakers alternate while both stay present, awake and engaged. Each new speaker sees the preceding dialogue and independently decides what to do. Movement, sleep, rest or a decision to leave can end the exchange. World settings provide a maximum of 3 to 100 speaker turns per conversation, including the opening turn. The default is 12. Extra replies within a conversation do not schedule extra idle checks.
+After one resident approaches another, speakers alternate while both stay present, awake and engaged. Each new speaker sees the preceding dialogue and independently decides what to do. Movement, sleep, rest or a decision to leave can end the exchange. Spontaneous conversations have no turn limit. In half-hour trials each participant can speak once per half-hour, with both reserved for the same conversation across clock ticks and server restarts. A failed trial reply leaves the turn with that speaker for the next opportunity. The observation can finish with conversations still open. Outside trials, spontaneous speakers alternate continuously.
 
 Admin Activity groups the full private exchange under each related event, including replies recorded as movement or object actions. Filters select events. Expanding one shows the surrounding conversation even when the other speaker is filtered out. Historical conversations are grouped from the existing timeline without rewriting them. The public observer omits dialogue.
 
@@ -234,7 +234,7 @@ For the isolated three-day study, run `python3 prepare_trial.py data /path/to/un
 
 ### Quest reply window
 
-When an NPC submits a structured offer in a chat, voluntary departure waits up to 90 real seconds for the recipient to accept or decline. Each offer has its own clock. Saying something that sounds like a quest does not open a window. An unanswered offer stays in the journal. If the NPC intended to stay, timeout does not make them leave. Players may end the conversation at any point. NPC-only sessions retain their configured turn limit. During a player trial the world waits for pending player replies within this window.
+When an NPC submits a structured offer in a chat, voluntary departure waits up to 90 real seconds for the recipient to accept or decline. Each offer has its own clock. Saying something that sounds like a quest does not open a window. An unanswered offer stays in the journal. If the NPC intended to stay, timeout does not make them leave. Players may end the conversation at any point. Only administrator-staged sessions retain their configured round limit. During a player trial the world waits for pending player replies within this window.
 
 ### Administrator assignments and history
 

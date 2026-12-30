@@ -22,10 +22,16 @@ def initialize(d):
     for s in d["sessions"].values():
         s.setdefault("players", [s["user"]] if s["user"] else [])
         s.setdefault("public", False)
-        if s["status"] == "open" and (
-            s.get("room") or s.get("ambient") or s.get("reply_to")
-        ):
+        if s["status"] == "open" and (s.get("room") or s.get("ambient")):
             end(s)
+        if s["status"] == "open" and s.get("reply_to"):
+            if (len(s["active"]) != 2 or s["reply_to"] not in s["active"]
+                    or any(not available_npc(d["npcs"][k])
+                           or d["npcs"][k].get("condition", {}).get("state") == "resting"
+                           for k in s["active"])):
+                end(s)
+            else:
+                s["max_rounds"] = 0
         if s["status"] == "open" and not s.get("narrator") and not together(d, s):
             end(s)
 
