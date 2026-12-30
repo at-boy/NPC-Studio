@@ -1,4 +1,5 @@
 import movement
+import employment
 import asyncio, sys, activity, trial
 import catalog, commissions, lore
 import quests, quest_links, routing, accounts, sky, waking
@@ -683,7 +684,7 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"quests","lore","admin/commissions","admin/knowledge","admin/discoveries","admin/quests","admin/reoffer","admin/resolve","admin/providers","admin/items","admin/grant","admin/accounts","admin/rhythm","admin/daylight","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","lore","admin/commissions","admin/knowledge","admin/discoveries","admin/quests","admin/reoffer","admin/resolve","admin/providers","admin/items","admin/grant","admin/accounts","admin/rhythm","admin/workplaces","admin/daylight","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
                     or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon|claim|handoff|delegate)",suffix)
                 )
@@ -825,6 +826,7 @@ async def state(wid: str, req: Request, username: str = ""):
     w = d["world"]
     return dict(
         world=life.public_world(d, u, town.world_view(w, u)),
+        opening_hours=employment.openings(d, u["location"]) if u else [],
         items=goods.visible(d, u) if u else [],
         actions=goods.options(d, u) if u else {},
         players=[
@@ -965,6 +967,7 @@ def character_board(d):
     return dict(at=activity.local(w), sky=sky.phase(w, roads.world_now(w)), trial=w.get("experiment", {}).get("status"),
                 rows=[dict(id=k, name=n["name"], status=n.get("status"),
                            current=current(k, n), last=latest.get(k), rhythm=sleep.profile(n),
+                           work=employment.summary(w, n),
                            location=activity.place(w, n.get("location", "")),
                            condition=waking.display_condition(w, n), inventory=counts[k], quests=journal[k],
                            appointments=len(n.get("schedule", [])),
@@ -1206,6 +1209,19 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     d = get(wid)
     w = d["world"]
     result = {}
+    if section == "workplaces":
+        async with asynccontextmanager(player_clock)():
+            p = resident(d, b)
+            require(p["id"] not in occupied(d) and p["id"] not in reviews,
+                    "Wait for the current turn to finish", 409)
+            require("previous" not in b or b["previous"] == p.get("workplaces", []),
+                    "Shifts changed. Reopen this editor.", 409)
+            p["workplaces"] = employment.validate(w, b.get("workplaces"))
+            p["revision"] = uid()
+            activity.record(d, "Work", "Administrator changed work shifts",
+                            str(len(p["workplaces"])) + " shifts", p=p)
+            save(d)
+            return {}
     if section in ("rhythm", "daylight"):
         if section == "rhythm":
             p = resident(d, b)
@@ -1454,6 +1470,9 @@ async def edit(wid: str, section: str, b: dict, req: Request):
         candidate = dict(d, world=deepcopy(w))
         roads.configure(candidate, b, revised["locations"])
         life.protect(d, revised["locations"])
+        for npc in d["npcs"].values():
+            if npc.get("workplaces"):
+                employment.validate(dict(w, locations=revised["locations"]), npc["workplaces"])
         require(
             not any(
                 estate.owner(candidate["world"], r["destination"])
@@ -1956,6 +1975,7 @@ async def generate(wid, sid):
                              max_rounds=d["world"].get("conversation_limit", 12))
                 if op in ("depart", "move"):
                     try:
+                        require(not employment.locked(d["world"], p), "Required work shift", 409)
                         if op == "depart":
                             roads.depart(d["world"], target, p, "npc")
                         else:

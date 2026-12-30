@@ -4,6 +4,7 @@ from time import time
 from datetime import datetime
 import roads
 import scenery
+import employment
 from domain import available_npc, person, require, occupied, create_session, end
 
 seen = {}
@@ -211,10 +212,11 @@ def choices(d, p, s, scene):
             mandatory=appt["mandatory"],
             time=appt["time"],
         )
-    if not appt or not appt["mandatory"]:
+    locked = employment.context(d, p, scene)
+    if not locked and (not appt or not appt["mandatory"]):
         for dest in roads.exits(w, p["location"]):
             add("Move to " + label(w, dest), "move", dest)
-    for route in roads.available(w, p, "npc"):
+    for route in ([] if locked else roads.available(w, p, "npc")):
         add(
             "Depart on " + route["name"] + " for " + label(w, route["destination"]),
             "depart",
@@ -228,7 +230,7 @@ def choices(d, p, s, scene):
                 and q["location"] == p["location"]
             ):
                 add("Talk privately to " + q["name"], "private", q["id"])
-    return options if len(options) > 1 else {}
+    return options if locked or len(options) > 1 else {}
 
 
 def room_round(d, s, u):

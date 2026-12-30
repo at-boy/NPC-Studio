@@ -521,6 +521,14 @@ function sceneDetails(){
   if(w.speed&&w.speed!==1)info.append(el("p","World clock · "+w.speed+"× real time"));
   if(w.timezone)info.append(el("small",[localTime(w.local_time),w.timezone].filter(Boolean).join(" · ")));
   if(w.sky)info.append(el("p",skyLabel(w.sky)+" · Sunrise "+w.sky.sunrise+" · Sunset "+w.sky.sunset));
+  if(data.opening_hours?.length){
+    info.append(el("h3","Posted hours here"));
+    for(const hours of data.opening_hours){
+      const schedule=hours.days.join(", ")+" · "+hours.start+"–"+hours.end;
+      const pause=hours.break_start?"Break "+hours.break_start+"–"+hours.break_end:"";
+      info.append(el("p",[hours.open?"Open":"Closed",schedule,pause,hours.facilities].filter(Boolean).join(" · ")));
+    }
+  }
   info.append(el("h3","Happening now"));
   if(!events.length)info.append(el("p","No events are underway."));
   for(const event of events){
