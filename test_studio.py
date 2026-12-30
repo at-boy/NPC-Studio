@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
+from player_test_client import GameplayClient as TestClient
 
 import domain
 import server

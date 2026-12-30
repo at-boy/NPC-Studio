@@ -1,5 +1,5 @@
 import asyncio, sys, activity, trial
-import quests, quest_links, routing
+import quests, quest_links, routing, accounts
 import re
 from store import trial_time
 from fastapi import Depends
@@ -501,7 +501,7 @@ async def cleanup():
 
 @asynccontextmanager
 async def lifespan(app):
-    global db, worlds, providers
+    global db, worlds, providers, players
     root = Path(os.getenv("STUDIO_DATA", "data"))
     # Check before startup recovery or migrations can write to a mistaken mount.
     if LAB:
@@ -517,6 +517,7 @@ async def lifespan(app):
     lock = (root / ".writer.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     db = Store(root)
+    players = accounts.Accounts(db)
     cache.clear()
     town.seen.clear()
     tokens.clear()
@@ -581,7 +582,7 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"quests","admin/quests","admin/reoffer","admin/providers","admin/items","admin/grant","users","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","admin/quests","admin/reoffer","admin/providers","admin/items","admin/grant","admin/accounts","account/login","account/register","account/logout","account/change","account/reset","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
                     or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon)",suffix)
                 )
@@ -711,7 +712,9 @@ async def create(b: dict, req: Request):
 
 
 @app.get(W + "/state")
-async def state(wid: str, username: str = ""):
+async def state(wid: str, req: Request, username: str = ""):
+    if username:
+        players.check(worlds_for_login(wid), req, username)
     d = get(wid)
     u = find_user(d, username)
     if u:
@@ -823,6 +826,8 @@ async def manage(wid: str, req: Request):
         items=list(d["items"].values()),
         providers=dict(providers, routing=providers.get("routing") or routing.defaults(providers)),
         routing_editable=not LAB or PLAY,
+        accounts=players.overview(d),
+        accounts_editable=not LAB or PLAY,
         users=list(d["users"].values()),
         npcs=[dict(p, busy=p["id"] in busy) for p in d["npcs"].values()],
         logs=[log_summary(wid, row) for row in d["logs"].values()],
@@ -839,18 +844,29 @@ async def log(wid: str, key: str, req: Request):
     return {**record, "metrics": engine.metrics_for(record), **exchange_times(record, path, LAB)}
 
 
-@app.post(W + "/users", dependencies=[Depends(player_clock)])
-async def register(wid: str, b: dict):
-    d = get(wid)
-    name = text(b.get("username"), 60, True)
-    u = find_user(d, name)
-    if not u:
-        u = dict(id=uid(), name=name, inventory={}, location="")
-        d["users"][u["id"]] = u
-    player_marker(d, u, "player_from", "First player entered Greyhaven")
-    save(d)
-    town.seen[u["id"]] = time()
-    return u
+def worlds_for_login(wid):
+    require(wid in worlds, "Unknown world", 404)
+    return worlds[wid]
+
+
+@app.post(W + "/account/{op}")
+async def account(wid: str, op: str, b: dict, req: Request, response: Response):
+    d = worlds_for_login(wid)
+    result = players.handle(d, op, b, req, response)
+    if op in ("login", "reset") and not result["reset"]:
+        u = d["users"][result["id"]]
+        town.seen[u["id"]] = time()
+        if LAB and PLAY and d["world"]["experiment"]["status"] == "running":
+            async with asynccontextmanager(player_clock)():
+                player_marker(d, u, "player_from", "First player entered Greyhaven")
+                save(d)
+    return result
+
+
+async def signed_player(wid: str, req: Request):
+    body = await req.json()
+    require(isinstance(body, dict))
+    players.check(worlds_for_login(wid), req, body.get("username"))
 
 
 def edit_npc(d, b):
@@ -1004,6 +1020,8 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     d = get(wid)
     w = d["world"]
     result = {}
+    if section == "accounts":
+        return players.administer(d, b, save)
     if section in ("quests","reoffer"):
         async with asynccontextmanager(player_clock)():
             result = quests.assign(d, b) if section=="quests" else quests.reoffer(d,b.get("id"))
@@ -1217,7 +1235,7 @@ def player(d, b):
     return u
 
 
-@app.post(W + "/quests", dependencies=[Depends(player_clock)])
+@app.post(W + "/quests", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def propose_quest(wid: str, b: dict):
     d = get(wid)
     u = player(d, b)
@@ -1226,7 +1244,7 @@ async def propose_quest(wid: str, b: dict):
     return result
 
 
-@app.post(W + "/quests/{qid}/{action}", dependencies=[Depends(player_clock)])
+@app.post(W + "/quests/{qid}/{action}", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def quest_response(wid: str, qid: str, action: str, b: dict):
     d = get(wid)
     u = player(d,b)
@@ -1236,7 +1254,7 @@ async def quest_response(wid: str, qid: str, action: str, b: dict):
     return result
 
 
-@app.post(W + "/visit", dependencies=[Depends(player_clock)])
+@app.post(W + "/visit", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def visit(wid: str, b: dict):
     d = get(wid)
     u = player(d, b)
@@ -1270,7 +1288,7 @@ async def visit(wid: str, b: dict):
     return u
 
 
-@app.post(W + "/wake", dependencies=[Depends(player_clock)])
+@app.post(W + "/wake", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def wake(wid: str, b: dict):
     d = get(wid)
     u = player(d, b)
@@ -1287,7 +1305,7 @@ async def wake(wid: str, b: dict):
     return dict(awake=True)
 
 
-@app.post(W + "/interact", dependencies=[Depends(player_clock)])
+@app.post(W + "/interact", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def interact_object(wid: str, b: dict):
     d = get(wid)
     result = life.journal(d, player(d, b), b)
@@ -1296,7 +1314,7 @@ async def interact_object(wid: str, b: dict):
     return result
 
 
-@app.post(W + "/move", dependencies=[Depends(player_clock)])
+@app.post(W + "/move", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def move(wid: str, b: dict):
     d = get(wid)
     u = player(d, b)
@@ -1306,7 +1324,7 @@ async def move(wid: str, b: dict):
     return u
 
 
-@app.post(W + "/depart", dependencies=[Depends(player_clock)])
+@app.post(W + "/depart", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def depart(wid: str, b: dict):
     d = get(wid)
     result = roads.depart(d["world"], b.get("route"), player(d, b), "player")
@@ -1322,7 +1340,7 @@ async def depart(wid: str, b: dict):
     return result
 
 
-@app.post(W + "/sessions", dependencies=[Depends(player_clock)])
+@app.post(W + "/sessions", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def start(wid: str, b: dict):
     expire()
     d = get(wid)
@@ -1338,7 +1356,8 @@ async def start(wid: str, b: dict):
 
 
 @app.get(W + "/sessions/{sid}/messages")
-async def history(wid: str, sid: str, username: str):
+async def history(wid: str, sid: str, username: str, req: Request):
+    players.check(worlds_for_login(wid), req, username)
     d = get(wid)
     return town.display(d, authorize(d, sid, username), find_user(d, username), view)
 
@@ -1827,7 +1846,7 @@ async def control(wid: str, sid: str, op: str, req: Request):
     return {}
 
 
-@app.post(W + "/sessions/{sid}/{op}", dependencies=[Depends(player_clock)])
+@app.post(W + "/sessions/{sid}/{op}", dependencies=[Depends(signed_player), Depends(player_clock)])
 async def interact(wid: str, sid: str, op: str, b: dict):
     d = get(wid)
     s = authorize(d, sid, b.get("username"))

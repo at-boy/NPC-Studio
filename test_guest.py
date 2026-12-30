@@ -1,12 +1,12 @@
 import asyncio
 import time
-from fastapi.testclient import TestClient
+from player_test_client import GameplayClient as TestClient
 import greyhaven, roads, server, store, trial
 from test_greyhaven import scenario
 from test_studio import W
 
 
-def test_guest_access_is_opt_in_and_keeps_admin_locked(tmp_path,monkeypatch):
+def test_guest_access_is_opt_in_and_keeps_admin_locked(tmp_path,monkeypatch,capsys):
     d=greyhaven.prepare(scenario())
     w=d["world"]
     start=roads.world_now(w)
@@ -37,6 +37,7 @@ def test_guest_access_is_opt_in_and_keeps_admin_locked(tmp_path,monkeypatch):
         assert c.get(W+"/admin/state").status_code==401
         assert c.post(W+"/admin/world",json={}).status_code==403
         assert c.post(W+"/admin/think",json={}).status_code==403
+        c.post("/api/v1/admin/login",json={"password":capsys.readouterr().out.split()[-1]}).raise_for_status()
         c.post(W+"/users",json=u).raise_for_status()
         c.post(W+"/move",json=dict(u,location="library")).raise_for_status()
         key=c.get(W+"/state",params=u).json()["npcs"][0]["id"]

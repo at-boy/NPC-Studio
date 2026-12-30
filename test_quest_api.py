@@ -50,7 +50,7 @@ def test_player_offer_exact_speech(client):
     c.post(path,json={"username":"Bess"}).raise_for_status()
     assert not c.get(W+"/state").json()["quests"]
     def status():
-        return c.get(W+"/state?username=Arlo").json()["quests"][0]["status"]
+        return c.get(W+"/state",params={"username":"Arlo"}).json()["quests"][0]["status"]
     s=c.post(W+"/sessions",json=dict(username="Bess",players=[a],npcs=[])).json()
     for speech,expected in [("Done","active"),("The ferry sailed.","completed")]:
         c.post(W+"/sessions/"+s["id"]+"/messages",json=dict(username="Bess",speech=speech)).raise_for_status()

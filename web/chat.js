@@ -61,6 +61,7 @@ function error(err){
 async function request(path,body){
   const response=await fetch(path,body===undefined?{cache:"no-store"}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const payload=await response.json();
+  if(username && (response.status===401 || (response.status===403 && payload.detail==="Sign in as this player")))location.reload();
   if(!response.ok)throw Error(typeof payload.detail==="string"?payload.detail:"Check the submitted values.");
   return payload;
 }
@@ -102,23 +103,74 @@ function visit(id=""){
   render();refresh();
 }
 $("new").onclick=$("back").onclick=()=>visit();
-function signOut(){
+$("identity").onclick=async()=>{
   if(pending)return;
-  username="";data={...data,user:null,sessions:[],actions:{},items:[]};
-  for(const key of ["party","log","state","heading","content","currentScene"])$(key).replaceChildren();
-  $("alert").hidden=true;$("enter").reset();visit();
-  $("lobby").scrollTop=0;$("username").focus();
-}
-$("identity").onclick=signOut;
-$("world").onchange=()=>{
-  $("location").value="";
-  data={npcs:[],sessions:[],objects:[]};$("world").blur();signOut();
+  try{await request(api()+"/account/logout",{});location.reload()}catch(e){error(e)}
 };
-$("enter").onsubmit=e=>{
+let accessMode="login";
+function access(mode,message=""){
+  accessMode=mode;
+  const reset=mode==="reset",login=mode==="login";
+  $("gateTitle").textContent=reset?"Set a new password":login?"Welcome back":"Register a player";
+  $("credentials").hidden=$("credentials").disabled=false;
+  $("pass").value=$("repeat").value="";
+  $("pass").autocomplete=login?"current-password":"new-password";
+  $("pass").minLength=login?1:10;
+  $("passLabel").textContent=login?"Password or one-time password":"New password · 10 characters minimum";
+  $("repeatLabel").hidden=login;$("repeat").required=!login;
+  $("username").readOnly=reset;$("world").disabled=reset;
+  $("toggleRegister").hidden=reset;
+  $("toggleRegister").textContent=login?"Register a new player":"Back to sign in";
+  $("submitLogin").textContent=reset?"Save password and enter":login?"Sign in":"Request approval";
+  $("accessHint").textContent=reset?"Finish within 10 minutes. Your one-time password has been used.":login?
+    "Forgot your password? Ask an administrator for a one-time password.":
+    "An administrator must approve your registration before you can sign in.";
+  $("accountStatus").textContent=message;
+  $(reset?"pass":"username").focus();
+}
+$("world").onchange=()=>{$("username").value="";access("login")};
+$("toggleRegister").onclick=()=>access(accessMode==="register"?"login":"register");
+$("enter").onsubmit=async e=>{
   e.preventDefault();
-  const input=$("username").value.trim();
-  if(!input)return error(Error("Please enter a username."));
-  post("/users",{username:input},u=>{username=u.name||input;painted={}});
+  if(pending||!world())return;
+  const name=$("username").value.trim(),password=$("pass").value;
+  if(accessMode!=="login"&&password!==$("repeat").value){
+    $("accountStatus").textContent="The passwords do not match.";return;
+  }
+  pending=true;$("world").disabled=$("credentials").disabled=true;
+  try{
+    const result=await request(api()+"/account/"+accessMode,{username:name,password});
+    if(result.pending)return access("login","Registration submitted. Wait for administrator approval before signing in.");
+    if(result.reset)return access("reset");
+    username=result.name;
+    $("pass").value=$("repeat").value="";
+    $("activeWorld").textContent=$("world").selectedOptions[0].text;
+    document.body.classList.remove("locked");
+    $("gate").hidden=true;
+    await refresh();
+  }catch(err){$("accountStatus").textContent=err.message}
+  finally{pending=false;$("world").disabled=accessMode==="reset";$("credentials").disabled=false}
+};
+$("changePassword").onclick=()=>{
+  drawer(false);
+  const form=el("form","","passwordForm");
+  form.innerHTML=`<label>Current password<input type="password" name="current" required autocomplete="current-password" maxlength="256"></label>
+    <label>New password · 10 characters minimum<input type="password" name="next" autocomplete="new-password" minlength="10" maxlength="256" required></label>
+    <label>Confirm password<input type="password" name="repeat" autocomplete="new-password" required maxlength="256"></label>
+    <button class="primary">Save password</button>`;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const {current,next,repeat}=form.elements;
+    if(next.value!==repeat.value)return error(Error("The passwords do not match."));
+    const submit=form.querySelector("button");
+    submit.disabled=true;
+    try{
+      await request(api()+"/account/change",{username,current_password:current.value,password:next.value});
+      form.reset();showModal("Password changed",el("p","Other sessions have been signed out."));
+    }catch(err){error(err)}finally{submit.disabled=false}
+  };
+  showModal("Change password",form);
+  $("modal").addEventListener("close",()=>form.reset(),{once:true});
 };
 function begin(mode){
   const party=mode==="public"?{public:true}:mode==="narrator"?{narrator:true}:{
@@ -590,7 +642,7 @@ function render(){
   $("lobby").hidden=!!s;$("thread").hidden=!s;
   $("enter").hidden=!!data.user;
   $("pack").disabled=$("quick").disabled=!data.user;
-  $("identity").replaceChildren(icon("user"),document.createTextNode(data.user?data.user.name+" · Switch":"Choose username"));
+  $("identity").replaceChildren(icon("user"),document.createTextNode(data.user?data.user.name+" · Sign out":"Choose username"));
   const history=$("history");
   const sessions=[...data.sessions].sort((a,b)=>b.updated.localeCompare(a.updated));
   if(changed("side",[username,sid,sessions.map(t=>[t.id,title(t),t.updated])])){
@@ -716,8 +768,7 @@ async function init(){
   try{
     const worlds=await request("/api/v1/worlds");
     for(const w of worlds)$("world").add(new Option(w.name,w.id));
-    if(worlds.some(w=>w.id==="default"))$("world").value="default";
-    await refresh();
+    $("world").value="";
   }catch(e){error(e);setTimeout(init,4000)}
 }
 init();

@@ -5,7 +5,7 @@ NPC Studio is an independent application for roleplaying, interactive storytelli
 ## Three interfaces
 
 - **Admin** manages worlds, characters, portraits, relationships, rules, knowledge, object types and inventories. Inspect or edit memories, browse every transcript and inspect model requests and responses. Start, step, run and end NPC conversations.
-- **Chat** lets someone enter a username, choose one or more available NPCs and return to previous conversations. Combine a messaging layout with portraits, availability, expandable public character sheets, inventory and trading on desktop and mobile.
+- **Chat** lets someone choose a world, sign in, select one or more available NPCs and return to previous conversations. Combine a messaging layout with portraits, availability, expandable public character sheets, inventory and trading on desktop and mobile.
 - **REST API** powers the web chat and provides the same capabilities to curl, Python and game clients. Publish OpenAPI documentation and working examples.
 
 ## Character agency
@@ -32,7 +32,7 @@ Start with one default world. Scope all characters, user histories, objects, ses
 
 Support llama.cpp and Ollama, runtime provider and model selection, per-character overrides, streaming responses and admin-only model inspection. Run in rootless Podman with configurable LAN access.
 
-Generate a random admin password on first launch, display it once in the operator terminal and persist only a password hash. Allow password changes and an explicit launch option to generate a replacement and revoke earlier admin sessions. Ordinary usernames have no passwords in the prototype. Anyone who knows a username can impersonate its owner, read their history and spend their possessions. Use only on a trusted network.
+Generate a random admin password on first launch, display it once in the operator terminal and persist only a password hash. Allow password changes and an explicit launch option to generate a replacement and revoke earlier admin sessions. Player credentials are separate from administration and scoped by world. Use only on a trusted network.
 
 ## Running the app
 
@@ -52,17 +52,29 @@ Data lives under data/worlds. The app maps usernames to generated IDs so names c
 
 Use a single process per data folder. Make external edits only with the app stopped. Preserve IDs and shapes. For a consistent backup stop the container, then copy the entire data directory, including config, pending journal if present, and worlds. Keep backups private. Restore into an empty folder and start with STUDIO_DATA pointing to the restored copy. Startup also restores the saved admin password hash.
 
+## Player accounts
+
+Select a world before signing in. **Register a new player** submits a request to **Admin → Users** in that world. Approval creates the playable profile. Declining releases the name. Existing characters retain their IDs and data and require an administrator to issue an initial password if they have none. Credentials are stored as salted hashes in config/players.json, outside the world and model inputs. Back up config and worlds together.
+
+Use **Change password** in the player menu with the current password. If lost, contact an administrator. Verify the player's identity before selecting **Issue one-time password** in Users. Deliver the displayed password privately. This replaces the previous password and revokes existing sessions. The one-time password lasts 30 real minutes. On first use it grants only 10 minutes to set a different password. If interrupted, request another. Use HTTPS on untrusted networks and never reuse a password over plain HTTP.
+
 ## Chat API
 
-Use the same username throughout. Usernames are case insensitive. This example needs curl and jq. Select an available character and send a message.
+Choose a world from GET /api/v1/worlds. Relative to its URL, POST /account/register with username and password, then wait for approval. POST /account/login using the same fields. If reset is true, POST /account/reset with username and a new password before playing. POST /account/change also requires current_password. Keep the updated cookie after each password change. POST /account/logout with an empty JSON object to sign out. Player sessions expire after 12 real hours or on restart. The old username-only /users route is retired.
+
+Example for an approved Robin account using Bash, curl and jq. Use the same username throughout. Usernames are case insensitive.
 
 ```bash
 base=http://127.0.0.1:8780/api/v1/worlds/default
-curl -fsS --json '{"username":"Robin"}' "$base/users"
-npc=$(curl -fsS "$base/state?username=Robin" | jq -r '[.npcs[] | select(.busy == false)][0].id')
-session=$(curl -fsS --json "{\"username\":\"Robin\",\"npcs\":[\"$npc\"]}" "$base/sessions" | jq -r .id)
-curl -fsS --json '{"username":"Robin","speech":"Who keeps the lighthouse?","action":"Unfolds a map."}' "$base/sessions/$session/messages"
-curl -fsS "$base/sessions/$session/messages?username=Robin"
+jar=$(mktemp)
+trap 'rm -f "$jar"' EXIT
+read -rs -p "Player password: " pass
+printf '%s' "$pass" | jq -Rs '{username:"Robin",password:.}' | curl -fsS -c "$jar" --json @- "$base/account/login"
+unset pass
+npc=$(curl -fsS -b "$jar" "$base/state?username=Robin" | jq -r '[.npcs[] | select(.busy == false)][0].id')
+session=$(curl -fsS -b "$jar" --json "{\"username\":\"Robin\",\"npcs\":[\"$npc\"]}" "$base/sessions" | jq -r .id)
+curl -fsS -b "$jar" --json '{"username":"Robin","speech":"Who keeps the lighthouse?","action":"Unfolds a map."}' "$base/sessions/$session/messages"
+curl -fsS -b "$jar" "$base/sessions/$session/messages?username=Robin"
 ```
 
 Repeat the final GET while busy is true. The partial field contains provisional speech. Only messages in the transcript have been committed. Reconnect in the browser as Robin or use `GET /state?username=Robin` to see session IDs. Use `POST /sessions/{id}/end` with the username to release participants. See [example.py](example.py) for a complete Python client using the standard library.
@@ -130,7 +142,7 @@ All paths below are relative to the world API. Use GET /state?username=Robin to 
 
 Use the existing world prefix and administrator cookie. POST /admin/npcs creates a draft or updates a character. POST /admin/propose accepts id, parent and optionally part (items or description). POST /admin/approve accepts id and the reviewed proposal. POST /admin/reject takes id. POST /admin/items takes type, holder (place:ID, person:ID or item:ID), optional owner, title, visibility and text. POST /admin/approve-item and /admin/reject-item take the resident id and proposal_id. Approval can override definition fields. POST /admin/condition accepts id and mode (rest, rise or sleep). POST /admin/reflect requests a review while asleep. For edits to notes from different audiences pass note_sources keyed by person with the original zero-based indices or null for new notes.
 
-GET /state?username=Kai returns items and actions. POST /interact with username and the selected action's fields, adding text for write or append. The server rechecks access at execution. POST /visit takes username and a boolean accept. POST /wake takes username and the crew member's id. This remains a trusted LAN application. A username alone establishes player identity.
+GET /state?username=Kai returns items and actions. POST /interact with username and the selected action's fields, adding text for write or append. The server rechecks access at execution. POST /visit takes username and a boolean accept. POST /wake takes username and the crew member's id. This remains a trusted LAN application. Player requests require their session cookie.
 
 ## Phase 11 · Activity and controlled observation
 
@@ -190,9 +202,9 @@ Byte counts distinguish the serialized request body, the UTF-8 response text sto
 
 ## Joining a live experiment
 
-Trials default to read-only. Add STUDIO_TRIAL_PLAY=1 alongside STUDIO_TRIAL=1 to enable /play on that copy. The observer remains at /watch. Use only on a trusted LAN. Anyone can use a username and see its conversations. Admin credentials still protect model logs and other administrator operations remain read-only apart from additive grants, item placements and quest administration in opt-in play trials.
+Trials default to read-only. Add STUDIO_TRIAL_PLAY=1 alongside STUDIO_TRIAL=1 to enable /play on that copy. The observer remains at /watch. Use only on a trusted LAN. Players need an approved account in the observation copy. Admin credentials still protect model logs and other administrator operations remain read-only apart from player account administration, model routing, additive grants, item placements and quest administration in opt-in play trials.
 
-The timeline marks the first username registration or return and the first player message separately. While players are present, there is a ten-second window between batches for starting conversations. The world clock waits for active player responses. Disconnected private groups release their characters after two real minutes offline, checked at batch boundaries. New player writes stop at the end of the observation.
+The timeline marks the first player sign-in and the first player message separately. While players are present, there is a ten-second window between batches for starting conversations. The world clock waits for active player responses. Disconnected private groups release their characters after two real minutes offline, checked at batch boundaries. New player writes stop at the end of the observation.
 
 ## Giving items to players
 

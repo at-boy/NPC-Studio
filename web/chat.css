@@ -244,3 +244,18 @@ dialog:has(.goods){width:min(94%,600px);padding:22px 26px}
 .stock .writing label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .stock details{width:100%;min-width:0}
 .stock summary{padding:10px 0;cursor:pointer;color:var(--wine);font-size:14px}
+
+body.locked{background:radial-gradient(ellipse at top,#304d63,#142233 80%);overflow:auto}
+.locked>aside,.locked>main{display:none}
+#gate{margin:auto;width:min(100%,480px);padding:22px 14px}
+#gate #enter,#credentials,.passwordForm,.passwordForm label,#repeatLabel{display:grid;grid-template-columns:100%;gap:9px;min-width:0}
+#gate #enter{padding:clamp(20px,5vw,36px);background:var(--card);border-radius:18px;margin:0;box-shadow:0 12px 50px #08182b66}
+#gate h1{font-size:32px;margin:0 0 10px}
+#gate .label{margin:0;color:var(--wine)}
+#gate fieldset{margin:0;padding:0;border:none}
+#gate input,#gate select,.passwordForm input{width:100%;font-size:16px}
+#gate .primary,.passwordForm button{margin-top:10px}
+#gate small{color:var(--text);line-height:1.55}
+#gate a,#accountStatus{color:var(--wine);padding:0}
+#accountStatus:empty{display:none}
+#activeWorld{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

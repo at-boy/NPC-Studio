@@ -9,7 +9,29 @@
 <script defer src="/static/quests.js"></script>
 <script defer src="/static/chat.js"></script>
 </head>
-<body>
+<body class="locked">
+<section id="gate">
+  <form id="enter">
+    <div class="eyebrow label"><span data-icon="globe"></span> NPC Studio</div>
+    <h1 id="gateTitle">Choose your world</h1>
+    <label for="world">World</label>
+    <select id="world" required><option value="" disabled selected>Select a world…</option></select>
+    <fieldset id="credentials" hidden disabled>
+      <label for="username">Username</label>
+      <input id="username" autocomplete="username" required maxlength="60" autocapitalize="none">
+      <label id="passLabel" for="pass">Password</label>
+      <input id="pass" type="password" autocomplete="current-password" maxlength="256" required>
+      <label id="repeatLabel" hidden>Confirm password
+        <input id="repeat" type="password" autocomplete="new-password" maxlength="256">
+      </label>
+      <button id="submitLogin" class="primary">Sign in</button>
+      <button id="toggleRegister" type="button">Register a new player</button>
+      <small id="accessHint"></small>
+    </fieldset>
+    <p id="accountStatus" role="status"></p>
+    <small>Administrators can read all chats. <a href="/admin">Administration</a></small>
+  </form>
+</section>
 <button id="shade" hidden aria-label="Close menu"></button>
 <aside id="rail">
   <header><svg width="40" height="44" viewBox="0 0 40 44" fill="none" stroke="currentColor"><path d="M20 1 36 22 20 43 4 22Z M20 4Q20 22 2 22Q20 22 20 40Q20 22 38 22Q20 22 20 4Z" /><circle cx="20" cy="22" r="13"/><circle cx="20" cy="22" r="3" fill="currentColor"/></svg>NPC Studio<button id="hide" class="mobile" aria-label="Close">×</button></header>
@@ -20,6 +42,7 @@
     <button id="journal" disabled>My quests</button>
     <button id="pack" data-icon="pack" disabled>My inventory</button>
     <a href="/admin" data-icon="gear">Administration</a>
+    <button id="changePassword" data-icon="gear">Change password</button>
     <button id="identity" data-icon="user">Choose username</button>
   </footer>
 </aside>
@@ -27,7 +50,7 @@
   <nav>
     <button id="show" class="mobile" aria-label="Open menu" data-icon="menu"></button>
     <span class="icon" data-icon="globe"></span>
-    <select id="world" aria-label="World"></select>
+    <strong id="activeWorld"></strong>
     <button id="nearby" aria-label="Look around" data-icon="search" disabled>Look around</button>
     <button id="quick" aria-label="Inventory" data-icon="pack" disabled>Inventory</button>
   </nav>
@@ -37,12 +60,6 @@
     <div class="eyebrow label" id="trail">New conversation</div>
     <h1 id="placeName">Choose your company</h1>
     <p id="intro">Enter a username to explore the world and meet people nearby.</p>
-    <form id="enter">
-      <label for="username">Your username</label>
-      <input id="username" autocomplete="username" required maxlength="60" placeholder="Enter your name">
-      <button class="primary">Continue →</button>
-      <small>No password required. Anyone using this name can access its history and possessions. Admins can read all chats.</small>
-    </form>
     <section id="scene" aria-label="Conversation setting">
       <button id="preview" class="sceneInfo" aria-label="View current scene details"></button>
       <section id="travel" hidden>

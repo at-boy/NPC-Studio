@@ -4,11 +4,14 @@ import json
 import sys
 import time
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from getpass import getpass
+from urllib.request import Request, build_opener, HTTPCookieProcessor
 
 
 def chat(host, username):
     base = host.rstrip("/") + "/api/v1/worlds/default"
+
+    urlopen = build_opener(HTTPCookieProcessor()).open
 
     def api(path, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -18,7 +21,9 @@ def chat(host, username):
             return json.load(result)
 
     identity = {"username": username}
-    api("/users", identity)
+    result = api("/account/login", dict(identity, password=getpass("Player password: ")))
+    if result["reset"]:
+        api("/account/reset", dict(identity, password=getpass("New password: ")))
     npc = next(
         (n for n in api("/state?" + urlencode(identity))["npcs"] if not n["busy"]), None
     )

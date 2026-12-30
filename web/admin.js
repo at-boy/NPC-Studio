@@ -4,7 +4,7 @@ const studio=$("#studio"), page=$("#page"), modal=$("#modal"), alertBox=$("#aler
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const when=t=>t?new Date(t).toLocaleString():"";
 const prefix="/api/v1/";
-let data, worlds, wid="default", tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#settings"?"Settings":"Characters", timer, serial=0, selected="", working=false;
+let data, worlds, wid="default", tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters", timer, serial=0, selected="", working=false;
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
@@ -52,7 +52,7 @@ function signedOut(){
   draft=null;
   data=null;
   selected="";
-  tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#settings"?"Settings":"Characters";
+  tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#users"?"Users":location.hash==="#settings"?"Settings":"Characters";
 }
 async function request(path,body){
   const res=await fetch(path,{cache:"no-store",...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
@@ -79,6 +79,7 @@ async function load(poll=false){
   worlds=list;
   data=snapshot;
   if(poll){
+    if(tab==="Users"&&!modal.open&&$("#body").dataset.accounts!==JSON.stringify(data.accounts))render();
     if(tab==="Quests"&&!modal.open&&$("#quest-cards"))$("#quest-cards").refresh();
     if(tab==="Sessions"&&selected&&!modal.open)showSession();
     if(tab==="Chats"&&!modal.open&&$("#chat-history"))$("#chat-history").refresh();
@@ -596,9 +597,14 @@ function render(){
     $('[name=filter]').oninput=e=>body.querySelectorAll("article").forEach(a=>a.hidden=!a.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
   }else if(tab==="Users"||tab==="Objects"){
     const users=tab==="Users";
-    body.innerHTML=(users?data.users:data.objects).map(o=>`<article class="card row">
-      <div><h3>${esc(o.name)}</h3><small>${esc(users?where(o.location)+" · "+quantities(o.inventory):o.description)}</small>${users?"":`<p class="hint">${esc(Object.keys(flags).filter(k=>o[k]??["portable","tradeable"].includes(k)).map(k=>flags[k]).join(" · "))} · Comfort ${esc(o.comfort||0)}</p>`}</div>
-      <div class="inline">${users&&data.grant_enabled?button("Give item","grant",o.id,"primary"):""}${users&&data.trial_mode?"":(users?button("Move","move",o.id):"")+button(users?"Edit inventory":"Edit object",users?"inventory":"object",o.id)}</div></article>`).join("")||empty(users?"Users appear after entering chat.":"Create an object before assigning it to an inventory.");
+    const managePlayers=users&&data.accounts_editable;
+    body.dataset.accounts=JSON.stringify(data.accounts);
+    const queue=managePlayers?data.accounts.pending.map(p=>`<article class="card row">
+      <div><h3>${esc(p.name)}</h3><small>Awaiting approval</small></div>
+      <div class="inline">${button("Approve","approvePlayer",p.id,"primary")}${button("Decline","declinePlayer",p.id)}</div></article>`).join(""):"";
+    body.innerHTML=queue+((users?data.users:data.objects).map(o=>`<article class="card row">
+      <div><h3>${esc(o.name)}</h3><small>${esc(users?data.accounts.status[o.id]+" · "+where(o.location)+" · "+quantities(o.inventory):o.description)}</small>${users?"":`<p class="hint">${esc(Object.keys(flags).filter(k=>o[k]??["portable","tradeable"].includes(k)).map(k=>flags[k]).join(" · "))} · Comfort ${esc(o.comfort||0)}</p>`}</div>
+      <div class="inline">${managePlayers?button("Issue one-time password","resetPlayer",o.id):""}${users&&data.grant_enabled?button("Give item","grant",o.id,"primary"):""}${users&&data.trial_mode?"":(users?button("Move","move",o.id):"")+button(users?"Edit inventory":"Edit object",users?"inventory":"object",o.id)}</div></article>`).join("")||empty(users?"No approved players yet.":"Create an object before assigning it to an inventory."));
   }else if(tab==="World"){
     worldEditor(body,data.world);
   }else if(tab==="Model logs"){
@@ -1370,8 +1376,8 @@ async function command(cmd,id){
     case "remove-routes":case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
     case "tab":
       if(!canLeave())return;
-      if(["Activity","Chats","Quests","Model logs","Settings"].includes(id)||location.hash.startsWith("#logs")||["#activity","#chats","#quests","#settings"].includes(location.hash))
-        history.replaceState(null,"",location.pathname+location.search+(id==="Model logs"?"#logs":id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Activity"?"#activity":id==="Settings"?"#settings":""));
+      if(["Users","Activity","Chats","Quests","Model logs","Settings"].includes(id)||location.hash.startsWith("#logs")||["#users","#activity","#chats","#quests","#settings"].includes(location.hash))
+        history.replaceState(null,"",location.pathname+location.search+(id==="Model logs"?"#logs":id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Activity"?"#activity":id==="Users"?"#users":id==="Settings"?"#settings":""));
       tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
@@ -1396,6 +1402,24 @@ async function command(cmd,id){
     case "object":{
       const o=data.objects.find(o=>o.id===id)||{};
       return popup(id?"Edit object":"New object",nameField(o.name)+field("description","Description · optional",o.description,"area")+attributes(o)+(id?"":uniquePlace()),"objects",id);
+    }
+    case "approvePlayer":case "declinePlayer":{
+      const action=cmd==="approvePlayer"?"approve":"decline";
+      if(action==="decline"&&!confirm("Decline this registration and release the username?"))return;
+      await request(base()+"accounts",{action,id});
+      await load();return toast(action==="approve"?"Registration approved":"Registration declined");
+    }
+    case "resetPlayer":{
+      const name=passport(id);
+      if(!confirm("Replace the password for "+name+" and sign out all their sessions?"))return;
+      const result=await request(base()+"accounts",{action:"reset",id});
+      popup("One-time password for "+name,`<div class="stack"><p>Share this privately. It expires in 30 minutes and is shown only once.</p>
+        <input id="temporaryPassword" readonly aria-label="One-time password" value="${esc(result.temporary_password)}">
+        <p>After signing in, the player has 10 minutes to set a new password.</p></div>`);
+      const field=$("#temporaryPassword");
+      field.select();field.onclick=()=>field.select();
+      modal.addEventListener("close",()=>field.remove(),{once:true});
+      return;
     }
     case "grant":{
       const person=data.users.find(u=>u.id===id);
@@ -1588,7 +1612,7 @@ $("#logout").onclick=()=>guard(async()=>{
 let polling=false;
 setInterval(async()=>{
   if(polling||working||studio.hidden||modal.open||document.hidden)return;
-  if(tab!=="Quests"&&tab!=="Activity"&&tab!=="Chats"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
+  if(tab!=="Users"&&tab!=="Quests"&&tab!=="Activity"&&tab!=="Chats"&&tab!=="Model logs"&&!(tab==="Sessions"&&selected))return;
   polling=true;
   try{await load(true)}catch(err){toast(err.message,true)}finally{polling=false}
 },1800);
