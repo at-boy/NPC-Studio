@@ -385,14 +385,75 @@ Return only the answer in speech. Follow the world rules.\n""" + world["rules"]
     return answer
 
 
-async def _generate(npc,providers,context,schema,system,partial,log,transport):
-    name = npc.get("provider") or providers["provider"]
+def _unavailable(exc, attempt):
+    """Retry only a service outage before the model started answering."""
+    metrics = attempt["metrics"]
+    if "first_content_ms" in metrics or "finish_reason" in attempt:
+        return False
+    status = metrics.get("http_status")
+    if status is not None and status >= 300:
+        return status == 429 or 500 <= status < 600
+    return isinstance(exc, (TimeoutError, httpx.TimeoutException, httpx.NetworkError,
+                            httpx.RemoteProtocolError))
+
+
+async def _generate(npc, providers, context, schema, system, partial, log, transport):
+    if "targets" not in providers:
+        # Keep legacy per-character choices and environment URLs for older configs.
+        name = npc.get("provider") or providers["provider"]
+        if name not in ("llama.cpp", "ollama"):
+            raise ValueError("Unknown provider")
+        llama = name == "llama.cpp"
+        model = npc.get("model") or providers["llama_model" if llama else "ollama_model"]
+        base = (os.getenv("LLAMA_URL", "http://127.0.0.1:18080") if llama else
+                os.getenv("OLLAMA_URL", "http://127.0.0.1:11435"))
+        return await _exchange(name, model, base, context, schema, system, partial, log, transport)
+
+    targets = providers["targets"]
+    if not isinstance(targets, (list, tuple)) or not 1 <= len(targets) <= 2:
+        raise ValueError("Expected one model backend and at most one fallback")
+    started = perf_counter()
+    attempts = log["attempts"] = []
+    for index, target in enumerate(targets):
+        route = {key: target[key] for key in ("backend", "workload", "endpoint", "provider", "model")}
+        attempt = dict(route, metrics={})
+        delay_ms = (perf_counter() - started) * 1000
+        retry = False
+        status = "cancelled"
+        try:
+            await _exchange(route["provider"], route["model"], route["endpoint"],
+                            context, schema, system, partial, attempt, transport)
+            status = "complete"
+            return
+        except Exception as exc:
+            status = "failed"
+            retry = index == 0 and len(targets) == 2 and _unavailable(exc, attempt)
+            attempt["error"] = str(exc) or type(exc).__name__
+            if not retry:
+                raise
+        finally:
+            # Keep retried exchanges intact. The final request and response already
+            # live at top level, where existing model history readers expect them.
+            summary = dict(attempt) if retry else dict(route)
+            for key in ("metrics", "real_time", "error"):
+                if key in attempt:
+                    summary[key] = attempt[key]
+            summary["status"] = status
+            attempts.append(summary)
+            if not retry:
+                log.update(attempt)
+                if "real_time" in attempts[0]:
+                    log["real_time"] = attempts[0]["real_time"]
+                total = dict(attempt["metrics"], elapsed_ms=round((perf_counter()-started)*1000,3))
+                if "first_content_ms" in total:
+                    total["first_content_ms"] = round(delay_ms + total["first_content_ms"], 3)
+                log["metrics"] = total
+
+
+async def _exchange(name, model, base, context, schema, system, partial, log, transport):
     if name not in ("llama.cpp", "ollama"):
         raise ValueError("Unknown provider")
     llama = name == "llama.cpp"
-    model = npc.get("model") or providers["llama_model" if llama else "ollama_model"]
-    base = (os.getenv("LLAMA_URL", "http://127.0.0.1:18080") if llama else
-            os.getenv("OLLAMA_URL", "http://127.0.0.1:11435"))
     url = base.rstrip("/") + ("/v1/chat/completions" if llama else "/api/chat")
     request = dict(model=model, stream=True, messages=[
         dict(role="system", content=system), dict(role="user", content=_json(context))])
@@ -408,6 +469,9 @@ async def _generate(npc,providers,context,schema,system,partial,log,transport):
         async with asyncio.timeout(180), httpx.AsyncClient(
                 timeout=120, transport=transport, trust_env=False) as client:
             await _stream(client, url, request, llama, partial, log, started)
+    except asyncio.CancelledError:
+        log["status"] = "cancelled"
+        raise
     finally:
         log["metrics"]["elapsed_ms"] = round((perf_counter()-started)*1000, 3)
         log["metrics"] = metrics_for(log)
