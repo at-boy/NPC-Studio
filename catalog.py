@@ -86,18 +86,21 @@ def discoveries(d, b):
     require(kind != "read" or obj["writable"], "Reading requires a writable object")
     available = {f["id"] for f in w.get("facts", []) if not f.get("archived")}
     offers = {c["id"] for c in w.get("commissions", []) if c["giver"] == "discovery"}
+    links = w.get("discoveries", [])
+    old = next((r for r in links if r["item"] == item and r["kind"] == kind), None)
+    if old:
+        # Keep archived references inert until restored. Never add new archived links.
+        available.update(old["facts"])
     facts = _ids(b.get("facts"), available.__contains__, "active claims")
     tasks = _ids(b.get("commissions"), offers.__contains__, "discovery commissions")
     link = dict(item=item, kind=kind, facts=facts, commissions=tasks)
-    links = w.setdefault("discoveries", [])
-    old = next((r for r in links if r["item"] == item and r["kind"] == kind), None)
     if old == link:
         return link
     if old:
         _remember(w, old)
         links.remove(old)
     if facts or tasks:
-        links.append(link)
+        w.setdefault("discoveries", []).append(link)
     return link
 
 

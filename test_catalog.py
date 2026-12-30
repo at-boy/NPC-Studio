@@ -116,3 +116,50 @@ def test_promised_handoff_and_publication_keep_usable_type():
     step.update(kind="publish", target="dock")
     with pytest.raises(HTTPException):
         catalog.guard_type(d, [page], dict(t, portable=False))
+
+
+def test_archived_link_retained_but_inactive(client):
+    c = client
+    t = c.post(ADMIN+"objects", json=dict(name="Tablet", writable=True)).json()["id"]
+    item = c.post(ADMIN+"items", json=dict(holder="place:", type=t)).json()["id"]
+    key = c.post(ADMIN+"knowledge", json=dict(topic="Code", text="Dawn")).json()["id"]
+    binding = dict(kind="read", item=item, facts=[key], commissions=[])
+    c.post(ADMIN+"discoveries", json=binding).raise_for_status()
+    c.post(ADMIN+"knowledge", json=dict(id=key, archived=True)).raise_for_status()
+    c.post(ADMIN+"discoveries", json=binding).raise_for_status()
+    assert c.post(ADMIN+"discoveries", json=dict(binding, kind="examine")).status_code == 422
+
+
+def test_reader_api_author_to_reader_to_another_reader(client, root):
+    def post(path, **body):
+        response = client.post(W+"/"+path, json=body)
+        response.raise_for_status()
+        return response.json()
+
+    def state(name):
+        return client.get(W+"/state", params=dict(username=name)).json()
+
+    post("users", username="Alex")
+    post("users", username="Blair")
+    t = post("admin/objects", name="Scroll", writable=True)["id"]
+    book, copy = post("admin/items", holder="place:", type=t, quantity=2)["ids"]
+    key = post("admin/knowledge", topic="Rescue", text="Seek the lamplighter.")["id"]
+    c = post("admin/commissions", title="Follow the light", giver="discovery", audience="player",
+             qualification=key, steps=[dict(kind="document", item=copy, fact=key)])
+    post("admin/discoveries", kind="read", item=book, facts=[key], commissions=[c["id"]])
+    assert "lamplighter" not in str(state("Alex"))
+    assert not state("Alex")["quests"]
+    result = post("interact", username="Alex", op="read", id=book)
+    assert result["offers"] == ["Follow the light"]
+    q, = state("Alex")["quests"]
+    assert q["status"] == "offered" and not state("Blair")["quests"]
+    post("quests/"+q["id"]+"/accept", username="Alex")
+    post("interact", username="Alex", op="document", id=copy, target=key)
+    assert state("Alex")["quests"][0]["status"] == "completed"
+    assert "lamplighter" not in str(state("Blair"))
+    response = post("interact", username="Blair", op="read", id=copy)
+    assert "offers" not in response and "lamplighter" in response["learned"][0]["text"]
+    assert not state("Blair")["quests"]
+    d = store.Store(root).load()["default"]
+    actor = state("Blair")["user"]["id"]
+    assert lore._origins(d, actor)[key] == {"item:"+book}
