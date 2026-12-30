@@ -186,13 +186,6 @@ def _decision(raw, schema, pending):
             raise ValueError("Invalid writing")
         obj["writing"].encode("utf-8")
         result["writing"]=obj["writing"]
-    if "sleep_hours" in props:
-        hours, reason = obj["sleep_hours"], obj["wake_reason"]
-        if (type(hours) not in (int, float) or not 0 <= hours <= 240
-                or not isinstance(reason, str) or len(reason) > 300):
-            raise ValueError("Invalid sleep plan")
-        reason.encode()
-        result.update(sleep_hours=hours, wake_reason=reason.strip())
     result["trade"] = None
     operation = obj["operation"]
     if operation == "none":
@@ -334,6 +327,49 @@ async def _consume(response, llama, partial, log, started):
         raise ValueError("Incomplete model response")
 
 
+async def validated(generate, log, partial=None):
+    """Retry a rejected complete answer once, before committing any world changes."""
+    try:
+        return await generate()
+    except ValueError as exc:
+        if "response" not in log or ("request" in log and log.get("finish_reason") != "stop"):
+            raise
+        fields = ("attempts", "backend", "workload", "endpoint", "provider", "model",
+                  "metrics", "request", "response", "real_time", "final_event", "finish_reason")
+        rejected = {key: log.pop(key) for key in fields if key in log}
+        rejected.update(status="failed", error=str(exc), purpose="validation")
+        log["rejected"] = rejected
+        if partial:
+            partial("")
+    return await generate()
+
+
+async def sleep_plan(npc, providers, context, choice, log, transport):
+    """The character has chosen sleep. Only the model can supply its plan."""
+    schema = _object(dict(sleep_hours=dict(type="number", minimum=0.5, maximum=240),
+                          wake_reason=dict(type="string", minLength=1, maxLength=300)))
+    view = {k: context[k] for k in ("now", "self", "world", "fatigue_rules") if k in context}
+    view.update(chosen_action=choice["travel"], stated_goal=choice["goal"])
+    system = ("You chose sleep. Choose your intended sleep_hours from 0.5 to 240 hours and "
+              "a brief, nonempty wake_reason based on your goals, fatigue, rhythm, daylight and appointments. "
+              "You may reconsider at a wake check. No speech or other actions.")
+
+    async def generate():
+        await _generate(npc, providers, view, schema, system, lambda _: None, log, transport)
+        plan = json.loads(log["response"])
+        if not isinstance(plan, dict) or set(plan) != set(schema["required"]):
+            raise ValueError("Provide sleep_hours and wake_reason")
+        hours, reason = plan["sleep_hours"], plan["wake_reason"]
+        if type(hours) not in (int, float) or not 0.5 <= hours <= 240:
+            raise ValueError("Choose a sleep duration between 0.5 and 240 hours")
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 300:
+            raise ValueError("Give a nonempty wake reason up to 300 characters")
+        reason.encode()
+        return dict(sleep_hours=hours, wake_reason=reason.strip())
+
+    return await validated(generate, log)
+
+
 async def decide(npc, world, people, objects, session, providers, partial, log, *, transport=None):
     """Project a single pre-filtered view and return a validated decision, without applying it."""
     context, others, incoming = _projection(npc, world, people, objects, session)
@@ -354,18 +390,12 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     system = role + "\nWorld rules: " + world.get("rules", "") + "\nCharacter rules: " + npc.get("rules", "")
     if moves:
         system += "\n" + _TRAVEL
-    plan = any(op == "sleep" for op, _ in moves.values())
-    if plan:
-        schema["properties"].update(sleep_hours=dict(type="number",minimum=0,maximum=240),
-                                    wake_reason=dict(type="string"))
-        schema["required"].extend(["sleep_hours","wake_reason"])
-        system += ("\nIf choosing sleep, choose sleep_hours (0.5 to 240) until your intended wake time "
-                   "and a short wake_reason based on your own aims, rhythm, local time and appointments. "
-                   "Otherwise use 0 and an empty string. You can reconsider at a wake check. "
+    if any(op == "sleep" for op, _ in moves.values()):
+        system += ("\nIf you choose sleep, you will plan when to wake in a separate request. "
                    "Morning and evening are preferences. Nocturnal means awake only between sunset "
                    "and sunrise, daylight only between sunrise and sunset. Cycle has a fixed awake limit and minimum sleep.")
     if npc.get("physical", {}).get("reserved_rewards"):
-        system += "\nReserved rewards belong only to the named recipient. Decide when to choose Hand reward or Collect reward if available. Speech alone cannot transfer them."
+        system += "\nReview reserved_rewards for unpaid obligations, pickup points and previous opportunities. Only the exact action_now choice transfers the full reserved reward. Ordinary Give or trade spends personal stock and never settles a reward. Speech alone cannot transfer items. You decide whether and when to act."
     if "quest_journal" in npc.get("physical", {}):
         system += "\nYour quest_journal is verified progress. Quest offers are optional. Offered requirements are previews only. met_now means a condition already holds. Accepting checks current conditions. Choose whether to accept, decline, abandon or pursue them. Use the actual transfer choice to give items. Speech alone cannot transfer an item."
     if any(op == "quest_offer" for op, _ in moves.values()):
@@ -389,14 +419,23 @@ async def decide(npc, world, people, objects, session, providers, partial, log, 
     if context.get("fatigue_rules", {}).get("requires_sleep") is False:
         system = system.replace("Consider your time until exhaustion and whether you want to sleep or rest.",
                                 "You do not tire and do not require sleep.")
-    await _generate(npc,providers,context,schema,system,partial,log,transport)
-    choice = _decision(log["response"], schema, context["pending"])
-    if plan and moves[choice["travel"]][0] == "sleep":
-        if choice["sleep_hours"] < 0.5 or not choice["wake_reason"]:
-            raise ValueError("Sleeping requires an intended duration and wake reason")
-    else:
-        choice.pop("sleep_hours", None)
-        choice.pop("wake_reason", None)
+    async def turn():
+        await _generate(npc,providers,context,schema,system,partial,log,transport)
+        return _decision(log["response"], schema, context["pending"])
+
+    choice = await validated(turn, log, partial)
+    if moves and moves[choice["travel"]][0] == "sleep":
+        plan = log["sleep_plan"] = dict(purpose="sleep plan", status="cancelled")
+        try:
+            details = await sleep_plan(npc, providers, context, choice, plan, transport)
+        except Exception as exc:
+            plan.update(status="failed", error=str(exc))
+            raise
+        finally:
+            if "decision" not in plan and isinstance(plan.get("status"), int):
+                plan["status"] = "cancelled"
+        plan.update(status="complete", decision=details)
+        choice.update(details)
     return choice
 
 
@@ -436,6 +475,10 @@ def _unavailable(exc, attempt):
 
 
 async def _generate(npc, providers, context, schema, system, partial, log, transport):
+    if "rejected" in log:
+        system += ("\nYour previous answer was rejected. No action was applied. "
+                   "Return a corrected answer in the required format. Validation error: "
+                   + log["rejected"]["error"][:300])
     if "targets" not in providers:
         # Keep legacy per-character choices and environment URLs for older configs.
         name = npc.get("provider") or providers["provider"]
