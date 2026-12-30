@@ -11,3 +11,16 @@
 #questNotice strong,#questNotice span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #questNotice strong{font-size:14px}
 #questNotice button{min-height:42px}
+.quest-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.quest-badge{border-radius:1rem;padding:5px 11px;font:600 13px system-ui}
+.quest-offered{background:#ffedc4;color:#744509}
+.quest-active{background:#dcecff;color:#1b4878}
+.quest-declined{background:#ffe0db;color:#84291d}
+.quest-abandoned{background:#eee3f8;color:#5a387b}
+.quest-completed{background:#d9f1e4;color:#155a39}
+.quest-recipients{margin:0;padding:12px;min-width:0;border:1px solid #92856866;border-radius:12px}
+.quest-recipients legend{font-weight:600;font-size:14px}
+.quest-people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:7px;margin-top:12px;max-height:30dvh;overflow:auto}
+.questbook .quest-people label{display:flex;align-items:center;gap:8px;cursor:pointer;min-height:44px;margin:0;padding:8px;border:1px solid #92856866;border-radius:8px}
+.quest-people input[type=checkbox]{width:18px;height:18px;flex-shrink:0}
+.quest-people label:has(:checked){background:#e5f2ec;border-color:#368460}
