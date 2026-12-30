@@ -4,7 +4,7 @@ const studio=$("#studio"), page=$("#page"), modal=$("#modal"), alertBox=$("#aler
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const when=t=>t?new Date(t).toLocaleString():"";
 const prefix="/api/v1/";
-let data, worlds, wid="default", tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters", timer, serial=0, selected="", working=false;
+let data, worlds, wid="default", tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#settings"?"Settings":"Characters", timer, serial=0, selected="", working=false;
 const base=()=>prefix+"worlds/"+encodeURIComponent(wid)+"/admin/";
 const icons={
  Characters:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0",
@@ -52,7 +52,7 @@ function signedOut(){
   draft=null;
   data=null;
   selected="";
-  tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":"Characters";
+  tab=location.hash.split("/")[0]==="#logs"?"Model logs":location.hash==="#quests"?"Quests":location.hash==="#chats"?"Chats":location.hash==="#activity"?"Activity":location.hash==="#settings"?"Settings":"Characters";
 }
 async function request(path,body){
   const res=await fetch(path,{cache:"no-store",...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
@@ -108,7 +108,7 @@ function markDirty(){
   $("#draftStatus").textContent="Unsaved changes";
 }
 function canLeave(){
-  return !dirty||confirm("Discard the unsaved world changes?");
+  return !dirty||confirm("Discard unsaved changes?");
 }
 window.addEventListener("beforeunload",e=>{
   if(dirty){e.preventDefault();e.returnValue=true}
@@ -604,13 +604,93 @@ function render(){
   }else if(tab==="Model logs"){
     showModelLogs(body);
   }else{
-    const p=data.providers;
-    body.innerHTML=`<div class="grid"><form class="card stack" data-form="providers"><h2>Model defaults</h2>
-      ${provider(p.provider)}${field("llama_model","llama.cpp model",p.llama_model)}${field("ollama_model","Ollama model",p.ollama_model)}${submit("Save models")}</form>
-      <form method="post" class="card stack" data-form="password"><h2>Change password</h2>
-      ${field("password","New administrator password","","password","required autocomplete=new-password")}${field("confirm","Repeat new password","","password","required autocomplete=new-password")}${submit("Change password")}</form></div>`;
+    settings(body);
   }
 }
+const workloads={
+  autonomous:"Autonomous turns and NPC conversations",
+  memory:"Autonomous memories",
+  chat:"Player conversations",
+  chat_memory:"Player conversation memories",
+  narrator:"World narrator",
+  reflection:"Reflection during sleep",
+  authoring:"Home proposals"
+};
+function routingForm(p,editable){
+  const r=p.routing;
+  function server(key,title){
+    const target=r[key];
+    return `<fieldset class="stack" data-modes="${key==="primary"?"single split":"split"}">
+      <legend>${title}</legend>
+      <label>Provider<select name="${key}_provider">${option("llama.cpp","llama.cpp",target.provider)}${option("ollama","Ollama",target.provider)}</select></label>
+      ${field(key+"_endpoint","Endpoint",target.endpoint,"url",'required spellcheck="false" placeholder="http://127.0.0.1:18080"')}
+      ${field(key+"_model","Model name or alias",target.model,"text",'required spellcheck="false"')}
+    </fieldset>`;
+  }
+  return `<form class="card stack routing" data-form="providers">
+    <div><h2>Model routing</h2><small>These settings apply to all worlds. Requests already running finish on their original server.</small></div>
+    <fieldset class="stack" ${editable?"":"disabled"}>
+      <label>Routing mode<select name="mode">
+        ${option("legacy","App defaults and NPC overrides",r.mode)}
+        ${option("single","Single server",r.mode)}
+        ${option("split","Split by workload",r.mode)}
+      </select></label>
+      <fieldset class="stack" data-modes="legacy">
+        <small>Each NPC can override the app defaults.</small>
+        <div class="grid">${provider(p.provider)}${field("llama_model","llama.cpp model",p.llama_model)}${field("ollama_model","Ollama model",p.ollama_model)}</div>
+      </fieldset>
+      <small data-modes="single">All requests go to the primary server. For one GPU, run that server on the desired GPU. Fallback and NPC overrides are inactive.</small>
+      <small data-modes="split">Choose a server for each workload. NPC overrides are inactive.</small>
+      <small data-modes="single split">Use trusted server addresses only. Include the protocol and port, with no path. Prompts can include private conversations.</small>
+      <div class="grid" data-modes="single split">${server("primary","Primary server")}${server("secondary","Secondary server")}</div>
+      <fieldset class="stack" data-modes="split">
+        <legend>Workloads</legend>
+        <div class="grid">${Object.entries(workloads).map(([id,label])=>`<label>${label}<select name="route_${id}">${option("primary","Primary",r.routes[id])}${option("secondary","Secondary",r.routes[id])}</select></label>`).join("")}</div>
+        ${check("fallback","Try the other server if the selected server is unavailable",r.fallback)}
+        <small>Fallback can send a prompt to either server. It only applies before the model starts responding.</small>
+      </fieldset>
+    </fieldset>
+    ${editable?`<div class="actions"><small id="draftStatus" role="status"></small>${submit("Save models")}</div>`:"<small>Model settings are read-only during this trial.</small>"}
+  </form>`;
+}
+
+function routingPayload(fd,p){
+  const r=p.routing;
+  const mode=fd.get("mode");
+  const server=key=>({
+    provider:fd.get(key+"_provider"),
+    endpoint:fd.get(key+"_endpoint").trim(),
+    model:fd.get(key+"_model").trim()
+  });
+  return {
+    provider:fd.get("provider")??p.provider,
+    llama_model:fd.get("llama_model")??p.llama_model,
+    ollama_model:fd.get("ollama_model")??p.ollama_model,
+    routing:{
+      mode,
+      primary:mode==="legacy"?r.primary:server("primary"),
+      secondary:mode==="split"?server("secondary"):r.secondary,
+      routes:mode==="split"?Object.fromEntries(Object.keys(workloads).map(k=>[k,fd.get("route_"+k)])):r.routes,
+      fallback:mode==="split"?fd.has("fallback"):r.fallback
+    }
+  };
+}
+function settings(body){
+  body.innerHTML=routingForm(data.providers,data.routing_editable)+`
+    <form method="post" class="card stack" data-form="password"><h2>Change password</h2>
+      <div class="grid">${field("password","New administrator password","","password","required autocomplete=new-password")}${field("confirm","Repeat new password","","password","required autocomplete=new-password")}</div>${submit("Change password")}</form>`;
+  const form=body.querySelector("form");
+  function visibility(){
+    for(const block of form.querySelectorAll("[data-modes]")){
+      block.hidden=!block.dataset.modes.split(" ").includes(form.elements.mode.value);
+      if(block.tagName==="FIELDSET")block.disabled=block.hidden;
+    }
+  }
+  form.elements.mode.onchange=visibility;
+  form.oninput=markDirty;
+  visibility();
+}
+
 const metricFormat=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const metric=(value,unit="")=>Number.isFinite(value)?metricFormat.format(value)+unit:"Unavailable";
 const elapsed=value=>value>=1000?metric(value/1000," s"):metric(value," ms");
@@ -657,26 +737,74 @@ function logSummary(logs){
   </div>`;
 }
 
-function filterLogs(rows,status){
-  if(status==="all")return rows.slice();
-  return rows.filter(row=>status==="issues"?["failed","cancelled"].includes(row.status):row.status===status);
+function backendAttempts(log){
+  if(!log.attempts?.length)return [log];
+  return log.attempts.map((a,i)=>i===log.attempts.length-1?{...a,status:log.status}:a);
+}
+function backendSummary(logs){
+  const groups=new Map();
+  for(const log of logs){
+    for(const a of backendAttempts(log)){
+      if(!a.backend&&!Number.isFinite(a.metrics?.request_bytes))continue;
+      const key=JSON.stringify([a.backend,a.provider,a.endpoint,a.model]);
+      const id=a.backend?key:"legacy";
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id).push(a);
+    }
+  }
+  if(!groups.size)return "";
+  const cards=[...groups.values()].sort((a,b)=>(a[0].backend||"zz").localeCompare(b[0].backend||"zz")).map(rows=>{
+    const a=rows[0],ok=rows.filter(x=>x.status==="complete");
+    const count=status=>rows.filter(x=>x.status===status).length;
+    function average(label,key,format){
+      const samples=ok.map(r=>r.metrics?.[key]).filter(Number.isFinite);
+      const mean=samples.length?samples.reduce((sum,n)=>sum+n,0)/samples.length:undefined;
+      return `<div class="row"><small>${label} · ${samples.length}</small><strong>${esc(format(mean))}</strong></div>`;
+    }
+    return `<article class="card stack">
+      <div><strong class="eyebrow">${esc(a.backend||"Legacy · unmapped")}</strong>
+      ${a.backend?`<h3>${esc(a.model)}</h3><small>${esc([a.provider,a.endpoint].filter(Boolean).join(" · "))}</small>`:""}</div>
+      <small>${rows.length} ${rows.length===1?"attempt":"attempts"} · ${ok.length} complete · ${count("failed")} failed · ${count("cancelled")} cancelled</small>
+      ${average("Average elapsed","elapsed_ms",elapsed)}
+      ${average("First text","first_content_ms",elapsed)}
+      ${average("Generation","tokens_per_second",n=>metric(n," tokens/s"))}
+    </article>`;
+  });
+  return `<div class="stack"><h3>Server performance</h3>
+    <small>All attempts in this world, including fallback. Averages use completed attempts with each measurement available. Filters below apply to the request list.</small>
+    <div class="grid">${cards.join("")}</div></div>`;
+}
+
+function filterLogs(rows,status,server="all"){
+  return rows.filter(row=>{
+    if(status!=="all"&&!(status==="issues"?["failed","cancelled"].includes(row.status):row.status===status))return false;
+    if(server==="all")return true;
+    if(server==="fallback")return row.attempts?.length>1;
+    return backendAttempts(row).some(a=>(a.backend||"legacy")===server);
+  });
 }
 
 function showModelLogs(body){
   body.innerHTML=`<div id="log-summary"></div>
-    <div class="row"><label>Request status<select id="log-filter">
+    <div class="grid"><label>Request status<select id="log-filter">
       <option value="all">All requests</option>
       <option value="issues">Failed or cancelled</option>
       <option value="failed">Failed only</option>
       <option value="cancelled">Cancelled only</option>
       <option value="complete">Completed only</option>
-    </select></label><small id="log-count" role="status"></small></div>
+    </select></label><label>Server used<select id="backend-filter">
+      <option value="all">All servers</option>
+      <option value="primary">Primary</option>
+      <option value="secondary">Secondary</option>
+      <option value="fallback">Fallback attempted</option>
+      <option value="legacy">Legacy · unmapped</option>
+    </select></label></div><small id="log-count" role="status"></small>
     <div class="stack" id="log-list"></div><button id="older-logs" type="button">Show older entries</button>`;
   const summary=$("#log-summary"),list=$("#log-list"),more=$("#older-logs");
-  const filter=$("#log-filter"),count=$("#log-count");
+  const filter=$("#log-filter"),server=$("#backend-filter"),count=$("#log-count");
   const initial=location.hash.split("/")[1];
   if([...filter.options].some(o=>o.value===initial))filter.value=initial;
-  filter.onchange=()=>{
+  filter.onchange=server.onchange=()=>{
     history.replaceState(null,"",location.pathname+location.search+"#logs"+(filter.value==="all"?"":"/"+filter.value));
     limit=50;
     refresh(true);
@@ -685,12 +813,12 @@ function showModelLogs(body){
   function refresh(force=false){
     if(!force&&previous===data.logs.length)return;
     if(!force&&(document.activeElement?.closest("#log-list")||(filter.value==="all"&&window.scrollY>100))){
-      summary.innerHTML=logSummary(data.logs);
+      summary.innerHTML=logSummary(data.logs)+backendSummary(data.logs);
       return;
     }
     previous=data.logs.length;
-    summary.innerHTML=logSummary(data.logs);
-    const rows=filterLogs(data.logs,filter.value).reverse().sort((a,b)=>b.time.localeCompare(a.time));
+    summary.innerHTML=logSummary(data.logs)+backendSummary(data.logs);
+    const rows=filterLogs(data.logs,filter.value,server.value).reverse().sort((a,b)=>b.time.localeCompare(a.time));
     const visible=rows.slice(0,limit);
     count.textContent=rows.length?"Showing "+visible.length+" of "+rows.length+" matching entries":"No matching entries";
     const existing=new Map(Array.from(list.children,node=>[node.dataset.logId,node]));
@@ -723,6 +851,13 @@ function modelLogTimes(l){
   return `<div><small>World time · ${esc(format(l.world_time,data.world.timezone||"UTC"))}</small></div>
     <div><small>Real time · ${esc(format(l.real_time))}${source}</small></div>`;
 }
+function modelRoute(l){
+  if(!l.backend&&!l.attempts?.length)return "<small>Legacy · unmapped</small>";
+  const label=Object.hasOwn(workloads,l.workload)?workloads[l.workload]:l.workload;
+  const attempts=backendAttempts(l);
+  return `<div class="inline">${label?`<small>${esc(label)}</small>`:""}
+    ${attempts.map((a,i)=>`<small><strong>${i?"Fallback · ":""}${esc([a.backend,a.status].filter(Boolean).join(" · "))}</strong> · ${esc([a.model,a.endpoint].filter(Boolean).join(" · "))}</small>`).join("")}</div>`;
+}
 function modelLogCard(l){
   const m=l.metrics;
   const stats=m?[
@@ -736,6 +871,7 @@ function modelLogCard(l){
     <div class="row"><div><strong>${esc(passport(l.npc))}</strong>
       <br><small>${esc([l.purpose,l.status,l.id].filter(Boolean).join(" · "))}</small></div>
       ${button("Inspect","log",l.id)}</div>
+    ${modelRoute(l)}
     ${modelLogTimes(l)}
     <div class="inline">${stats||"<small>Summary unavailable · Inspect for recorded details</small>"}</div>
   </article>`;
@@ -1161,7 +1297,7 @@ function npcEditor(n={}){
     ${details("Acquired memories · "+(n.memories?.length||0),memories?`<small>Clear the text to remove a memory when saving.</small>${memories}`:empty("No acquired memories yet."))}
     ${details("Relationships",relations||empty("Add another character or user to create relationships."))}
     ${details("Inventory",inventory(n.inventory,n.id))}
-    ${details("Model override",provider(n.provider,true)+field("model","Model name · leave blank for default",n.model))}
+    ${details(data.providers?.routing && data.providers.routing.mode!=="legacy"?"Model override · inactive in this routing mode":"Model override",provider(n.provider,true)+field("model","Model name · leave blank for default",n.model))}
   `,"npcs",n.id,"Save character");
   repeatRows($("#permanent"),m=>field("permanentText","Memory",m.note,"area","maxlength=4000"),(n.permanent||[]).map(note=>({note})));
   if($("#important"))repeatRows($("#important"),m=>`<input type="hidden" name="sourceNote" value="${m.index??""}"><label>Person<select ${m.index!=null?"disabled":""} name="person">${people.map(p=>option(p.id,p.name,m.person)).join("")}</select></label>`+field("note","Note",m.note,"area","maxlength=2000"),
@@ -1234,8 +1370,8 @@ async function command(cmd,id){
     case "remove-routes":case "remove-locations":case "remove-events":return removeLore(cmd.slice(7),id);
     case "tab":
       if(!canLeave())return;
-      if(["Activity","Chats","Quests","Model logs"].includes(id)||location.hash.startsWith("#logs")||["#activity","#chats","#quests"].includes(location.hash))
-        history.replaceState(null,"",location.pathname+location.search+(id==="Model logs"?"#logs":id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Activity"?"#activity":""));
+      if(["Activity","Chats","Quests","Model logs","Settings"].includes(id)||location.hash.startsWith("#logs")||["#activity","#chats","#quests","#settings"].includes(location.hash))
+        history.replaceState(null,"",location.pathname+location.search+(id==="Model logs"?"#logs":id==="Quests"?"#quests":id==="Chats"?"#chats":id==="Activity"?"#activity":id==="Settings"?"#settings":""));
       tab=id;selected="";return load();
     case "close":return modal.close();
     case "create":return popup("New world",nameField(""),"create");
@@ -1305,7 +1441,7 @@ async function command(cmd,id){
     }
     case "log":{
       const detail=await request(base()+"logs/"+encodeURIComponent(id));
-      return popup("Model exchange",`${modelLogTimes(detail)}${modelMetrics(detail.metrics)}<h3>Raw exchange</h3><pre>${esc(JSON.stringify(detail,null,2))}</pre>`);
+      return popup("Model exchange",`${modelRoute(detail)}${modelLogTimes(detail)}${modelMetrics(detail.metrics)}<h3>Raw exchange</h3><pre>${esc(JSON.stringify(detail,null,2))}</pre>`);
     }
     case "back":selected="";return load();
     case "session":selected=id;return load();
@@ -1338,6 +1474,8 @@ async function save(form){
       throw Error("The world changed while you were editing. Copy your changes and refresh.");
     }
   }
+  if(kind==="providers")body=routingPayload(fd,data.providers);
+  if(kind==="password"&&!canLeave())return;
   if(kind==="propose")return generateHome(body.id,body.parent);
   if(kind==="approve"){
     await checkProposal(form.dataset.id);
