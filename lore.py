@@ -1,0 +1,263 @@
+"""Private, attributable accounts. Only explicit, committed choices change knowledge."""
+
+from collections import defaultdict
+from copy import deepcopy
+from itertools import combinations
+
+import community
+from domain import available_npc, message, person, require, text
+from store import now, uid
+
+
+KINDS = {"learn", "investigate", "confirm", "inform", "report", "introduce"}
+
+
+def _facts(d):
+    return {f["id"]: f for f in d["world"].get("facts", [])}
+
+
+def _events(d):
+    return d["world"].get("lore_events", [])
+
+
+def _origins(d, actor, sender=None):
+    """Propagate only roots actually conveyed, never every source of the fact."""
+    origins = defaultdict(set)
+    for f in d["world"].get("facts", []):
+        if actor in f["sources"]:
+            origins[f["id"]].add(actor)
+    for e in _events(d):
+        if (e["kind"] == "share" and e["target"] == actor
+                and (sender is None or e["actor"] == sender)):
+            origins[e["fact"]].update(e["origins"])
+    return origins
+
+
+def _stances(d, actor):
+    return {e["fact"]: e["kind"] for e in _events(d)
+            if e["actor"] == actor and e["kind"] in ("believe", "doubt", "undecided")}
+
+
+def known(d, actor):
+    """Do not reveal uncontacted sources, competing accounts or secret truth flags."""
+    catalog = _facts(d)
+    stances = _stances(d, actor)
+    acquired = _origins(d, actor)
+    rows = []
+    for key, sources in acquired.items():
+        f = catalog.get(key)
+        if not f:
+            continue
+        conflicts = [catalog[k]["topic"] for k in acquired if k != key and k in catalog
+                     and f.get("conflict") and catalog[k].get("conflict") == f["conflict"]]
+        rows.append(dict(id=key, topic=f["topic"], text=f["text"], origins=len(sources),
+                         stance=stances.get(key, "undecided"), conflicts=conflicts))
+    return rows
+
+
+def admin(d):
+    people = sorted([*d["npcs"], *d["users"]])
+    holders = defaultdict(list)
+    beliefs = {}
+    for actor in people:
+        stances = _stances(d, actor)
+        beliefs[actor] = {}
+        for key in _origins(d, actor):
+            holders[key].append(actor)
+            beliefs[actor][key] = stances.get(key, "undecided")
+    facts = [dict(deepcopy(f), conflict=f.get("conflict", ""), holders=holders[f["id"]])
+             for f in d["world"].get("facts", [])]
+    return dict(facts=facts, events=deepcopy(_events(d)), beliefs=beliefs)
+
+
+def validate_step(d, raw, assignee):
+    require(isinstance(raw, dict) and isinstance(raw.get("kind"), str) and raw["kind"] in KINDS,
+            "Unknown knowledge objective")
+    kind = raw["kind"]
+    step = dict(kind=kind)
+    if kind != "introduce":
+        key = text(raw.get("fact"), 80, True)
+        require(key in _facts(d), "Unknown account")
+        step["fact"] = key
+    if kind in ("introduce", "inform", "report"):
+        target = text(raw.get("target"), 80, True)
+        require(target != assignee and person(d, target), "Choose another existing character")
+        step["target"] = target
+    if kind == "introduce":
+        other = text(raw.get("other"), 80, True)
+        require(person(d, other) and other not in (target, assignee), "Choose two distinct contacts")
+        step["other"] = other
+    return step
+
+
+def met(d, actor, step):
+    kind = step["kind"]
+    key = step.get("fact")
+    if kind == "introduce":
+        return any(e["actor"] == actor and e["kind"] == "introduce"
+                   and {e["target"], e["other"]} == {step["target"], step["other"]}
+                   for e in _events(d))
+    if key not in _facts(d):
+        return False
+    if kind in ("learn", "confirm"):
+        return len(_origins(d, actor).get(key, ())) >= (2 if kind == "confirm" else 1)
+    if kind in ("inform", "report", "investigate"):
+        action = "investigate" if kind == "investigate" else "share"
+        return any(e["actor"] == actor and e["kind"] == action and e["fact"] == key
+                   and e["target"] == step.get("target", "") for e in _events(d))
+    return False
+
+
+def describe(d, actor, step):
+    """Quest previews identify the question, never the answer or its holders."""
+    result = dict(kind=step["kind"])
+    for field in ("target", "other"):
+        if step.get(field):
+            result[field] = (person(d, step[field]) or {}).get("name", "unknown contact")
+    if step.get("fact"):
+        key = step["fact"]
+        result["topic"] = _facts(d).get(key, {}).get("topic", "unknown topic")
+        result["known_origins"] = len(_origins(d, actor).get(key, ()))
+        if step["kind"] == "confirm":
+            result["required_origins"] = 2
+    return result
+
+
+def _present(d, s):
+    here = s["location"]
+    local = set(community.present(d, here))
+    local.update(k for k, p in d["npcs"].items()
+                 if p.get("location") == here and available_npc(p))
+    if not s.get("public"):
+        local.intersection_update(s["players"] + s["active"])
+    return local
+
+
+def _focus(d, actor):
+    return [q["steps"][q["index"]] for q in d.get("quests", {}).values()
+            if q["status"] == "active" and q["assignee"] == actor
+            and q["index"] < len(q["steps"]) and q["steps"][q["index"]]["kind"] in KINDS]
+
+
+def _rotate(rows, index):
+    start = index % max(1, len(rows))
+    return rows[start:] + rows[:start]
+
+
+def _view(d, actor, session):
+    """Render the same permitted choices for selection and commit."""
+    p = person(d, actor)
+    if not p or session.get("narrator") or session.get("status") != "open":
+        return [], {}
+    members = set(session["players"] + session["active"])
+    present = _present(d, session)
+    if actor not in members or actor not in present:
+        return [], {}
+    pair = not session.get("public") and len(members) == 2 and members == present
+    partner = next(iter(members - {actor})) if pair else None
+    private = p.get("private")
+    alone = session.get("ambient") and present == {actor}
+    catalog = _facts(d)
+    cursor = p.get("quest_cursor", 0)
+    menu = []
+    full = actor in d["users"]
+
+    def add(label, kind, fact="", target="", other=""):
+        payload = dict(kind=kind, fact=fact, target=target, other=other)
+        menu.append(dict(label=label, target=payload))
+
+    # Ambient speakers can introduce two actual local listeners without a prebuilt group.
+    steps = _focus(d, actor)
+    if not catalog and not steps:
+        return [], {}
+    pairs = [tuple(sorted((step["target"], step["other"]))) for step in steps
+             if step["kind"] == "introduce" and {step["target"], step["other"]} <= present]
+    if len(present) <= 10:
+        pairs.extend(combinations(sorted(present - {actor}), 2))
+    for a, b in list(dict.fromkeys(pairs))[:None if full else 3]:
+        if met(d, actor, dict(kind="introduce", target=a, other=b)):
+            continue
+        add(f"Introduce {person(d, a)['name']} and {person(d, b)['name']}",
+            "introduce", target=a, other=b)
+
+    if not catalog:
+        return menu, {}
+    # Do not expose a privacy-restricted character's learned accounts to a new audience.
+    own = {r["id"]: r for r in known(d, actor)}
+    if private and not alone:
+        permitted = _origins(d, actor, partner or "")
+        own = {k: dict(v, conflicts=[], stance="undecided", origins=len(permitted[k]))
+               for k, v in own.items() if k in permitted}
+        steps = []
+    wanted = [s["fact"] for s in steps if s.get("fact") in catalog]
+    requests = [e["fact"] for e in reversed(_events(d)) if partner and e["kind"] == "ask"
+                and e["actor"] == partner and e["target"] == actor and e["session"] == session["id"]]
+    requested = list(dict.fromkeys(requests))[:None if full else 3]
+    priorities = requested + wanted + _rotate(list(own), cursor)
+    selected = [k for k in dict.fromkeys(priorities) if k in own][:None if full else 5]
+    projection = {}
+    if wanted:
+        projection["questions"] = [catalog[k]["topic"][:100] for k in dict.fromkeys(wanted) if k not in own][:3]
+    if selected:
+        projection["accounts"] = [
+            dict(topic=own[k]["topic"][:100], text=own[k]["text"][:300], stance=own[k]["stance"],
+                 origins=own[k]["origins"], conflicts=[t[:100] for t in own[k]["conflicts"][:2]])
+            for k in selected]
+    if partner:
+        name = person(d, partner)["name"]
+        if requested:
+            projection["asked_about"] = [catalog[k]["topic"][:100] for k in requested if k in catalog]
+        for k in list(dict.fromkeys(wanted + selected))[:None if full else 5]:
+            add(f"Ask {name} about {catalog[k]['topic'][:100]}", "ask", k, partner)
+        offered = _origins(d, actor, partner if private else None)
+        sent = defaultdict(set)
+        for event in _events(d):
+            if event["actor"] == actor and event["kind"] == "share" and event["target"] == partner:
+                sent[event["fact"]].update(event["origins"])
+        for k in selected:
+            if not (offered[k] - sent[k]):
+                continue
+            add(f"Share {own[k]['topic'][:100]} with {name}", "share", k, partner)
+    for k in selected[:None if full else 2]:
+        topic = own[k]["topic"][:100]
+        add("Investigate " + topic, "investigate", k)
+        for stance in ("believe", "doubt", "undecided"):
+            if own[k]["stance"] != stance:
+                add(f"Consider {topic}: {stance}", stance, k)
+    return menu, projection
+
+
+def choices(d, actor, session):
+    return _view(d, actor, session)[0]
+
+
+def add_choices(d, p, world, ids, session):
+    if not d["world"].get("facts") and not _focus(d, p["id"]):
+        return
+    menu, projection = _view(d, p["id"], session)
+    if projection:
+        p["physical"]["lore"] = projection
+    for option in menu:
+        label = option["label"]
+        while label in world["options"]:
+            label += " ·"
+        world["options"][label] = ("lore", option["target"])
+
+
+def apply(d, p, session, target):
+    actor = p["id"]
+    require(any(target == o["target"] for o in choices(d, actor, session)),
+            "This knowledge action is unavailable", 409)
+    kind, key, listener = target["kind"], target["fact"], target["target"]
+    fact = _facts(d).get(key)
+    sender = listener if p.get("private") and kind == "share" else None
+    origins = sorted(_origins(d, actor, sender).get(key, ()))
+    event = dict(target, time=now(), actor=actor, id=uid(), session=session["id"], origins=origins)
+    if kind == "share":
+        message(session, p, action=f"Shares with {person(d, listener)['name']} · {fact['topic']} — {fact['text']}")
+    elif kind == "ask":
+        message(session, p, action=f"Asks {person(d, listener)['name']} about {fact['topic']}.")
+    elif kind == "introduce":
+        message(session, p, action=f"Introduces {person(d, listener)['name']} and {person(d, target['other'])['name']}.")
+    d["world"].setdefault("lore_events", []).append(event)
+    return event
