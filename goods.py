@@ -269,6 +269,7 @@ def options(d, p):
                         add(f"Give 1 {t['name']} to {q['name']}", "give_stack", key, q["id"])
 
     accounts = lore.recordable(d, p) if any(x["writable"] for x in rows) else []
+    catalog = lore._facts(d) if accounts else {}
     linked = {link["item"] for link in d["world"].get("discoveries", [])}
     for collection in (d.get("quests", {}).values(), d["world"].get("commissions", [])):
         linked.update(step.get("item") for record in collection for step in record["steps"])
@@ -296,7 +297,7 @@ def options(d, p):
             add("Read " + title, "read", key)
             if mine:
                 written = {e.get("fact"): set(e.get("origins", [])) for e in raw["entries"]
-                           if e["author"] == p["id"]}
+                           if e["author"] == p["id"] and lore.current_entry(catalog, e)}
                 for fact, topic, roots in accounts:
                     if roots - written.get(fact, set()):
                         add("Document " + topic[:100] + " in " + title, "document", key, fact)

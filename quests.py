@@ -374,9 +374,11 @@ def _state_met(d, p, step):
     if step["kind"] == "locate":
         return any(x["id"] == step["item"] for x in goods.visible(d, p))
     if step["kind"] in ("read", "examine", "document", "publish"):
+        fact = lore._facts(d).get(step["fact"]) if "fact" in step else None
         return any(e["kind"] == step["kind"] and e["actor"] == p["id"]
                    and e.get("item") == step["item"]
-                   and ("fact" not in step or e["fact"] == step["fact"])
+                   and ("fact" not in step or (fact and e["fact"] == step["fact"]
+                                                and e.get("recorded_text") == fact["text"]))
                    and ("target" not in step or e["target"] == "place:" + step["target"])
                    for e in lore._events(d))
     if step["kind"]=="recruit":

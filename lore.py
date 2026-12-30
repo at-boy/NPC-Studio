@@ -37,9 +37,11 @@ def _origins(d, actor, sender=None):
 
 
 def _artifact_event(d, actor, item, kind, fact="", origins=(), target=""):
-    d["world"].setdefault("lore_events", []).append(
-        dict(id=uid(), time=now(), actor=actor, item=item["id"], kind=kind,
-             fact=fact, origins=sorted(origins), target=target, other="", session=""))
+    event = dict(id=uid(), time=now(), actor=actor, item=item["id"], kind=kind,
+                 fact=fact, origins=sorted(origins), target=target, other="", session="")
+    if kind in ("document", "publish"):
+        event["recorded_text"] = _facts(d)[fact]["text"]
+    d["world"].setdefault("lore_events", []).append(event)
 
 
 def recordable(d, p):
@@ -48,6 +50,12 @@ def recordable(d, p):
     roots = _origins(d, actor, "" if p.get("private") else None)
     return [(f["id"], f["topic"], roots[f["id"]]) for f in _facts(d).values()
             if roots.get(f["id"]) and not f.get("archived")]
+
+
+def current_entry(catalog, entry):
+    """Treat an outdated copy as historical writing, never as the revised account."""
+    f = catalog.get(entry.get("fact"))
+    return bool(f and not f.get("archived") and f["text"] == entry.get("text"))
 
 
 def document(d, p, item, key):
@@ -65,8 +73,9 @@ def publish(d, p, item):
     place = "place:" + p.get("location", "")
     if item["holder"] != place or item["visibility"] != "visible":
         return
+    catalog = _facts(d)
     for entry in item["entries"]:
-        if entry.get("fact") and entry["author"] == p["id"]:
+        if current_entry(catalog, entry) and entry["author"] == p["id"]:
             _artifact_event(d, p["id"], item, "publish", entry["fact"], entry["origins"], place)
 
 
@@ -85,9 +94,8 @@ def discover(d, p, item, kind, result):
             offers.extend(link.get("commissions", []))
     if kind == "read":
         for entry in item["entries"]:
-            key = entry.get("fact")
-            if key and catalog.get(key, {}).get("text") == entry.get("text"):
-                roots[key].update(entry["origins"])
+            if current_entry(catalog, entry):
+                roots[entry["fact"]].update(entry["origins"])
     for key, sources in roots.items():
         fact = catalog.get(key)
         if not fact or fact.get("archived") or not sources:
