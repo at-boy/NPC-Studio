@@ -74,7 +74,7 @@ const Investigation=(()=>{
     const {actor="",query="",scope="",chain="",kind="",fact=""}=filters;
     const includes=txt=>String(txt||"").toLowerCase().includes(query.trim().toLowerCase());
     if(section==="commissions")return a.commissions.filter(c=>
-      (!actor||actor===c.giver||c.eligible.includes(actor))&&(!chain||c.chain===chain)&&includes(title(c))&&
+      (!actor||actor===c.giver||c.eligible.includes(actor))&&(!filters.travel||c.cross_city)&&(!chain||c.chain===chain)&&includes(title(c))&&
       (!scope||(scope==="unissued"?!c.issued.length:scope==="blockers"?c.blockers.length:c.status===scope)));
     if(section==="knowledge")return a.facts.filter(f=>
       (!actor||f.holders.includes(actor))&&includes(info(f))&&
@@ -121,7 +121,7 @@ const Investigation=(()=>{
       const card=el("article","","card stack");
       const {incoming,outgoing}=neighbors(a.commissions,c);
       const person=name(c.giver);
-      card.append(el("small",c.chain||"Independent commission"),el("h2",c.title),
+      card.append(el("small",c.chain||"Independent commission"),el("h2",c.title+(c.cross_city?" · Cross-city":"")),
         el("p",person+" · "+policies[c.policy]+" · Up to "+c.limit+(c.required?" · Required duty":"")),
         el("small","Hours "+c.starts+"–"+c.expires+" · "+c.issued.length+" issued · "+c.status),
         graph(["Requires",incoming.map(jump)],["Selected",[el("b",c.title)]],["Unlocks",outgoing.map(jump)]));
@@ -201,6 +201,7 @@ const Investigation=(()=>{
           mystery.append(detail);
         }
         if(mystery.childElementCount)panel.append(mystery);
+        field("travel","Travel",[option("","All routes"),option("cross","Cross-city only")]);
         field("chain","Quest chain",[option("","All chains"),...Array.from(new Set(a.commissions.map(c=>c.chain).filter(Boolean)),v=>option(v,v))]);
         field("scope","Status",[option("","All commissions"),option("unissued","Never issued"),option("blockers","With blockers"),
           ...Array.from(new Set(a.commissions.map(c=>c.status)),v=>option(v,v))]);
