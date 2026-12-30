@@ -50,6 +50,12 @@ def recordable(d, p):
             if roots.get(f["id"]) and not f.get("archived")]
 
 
+def current_entry(catalog, entry):
+    """Treat an outdated copy as historical writing, never as the revised account."""
+    f = catalog.get(entry.get("fact"))
+    return bool(f and not f.get("archived") and f["text"] == entry.get("text"))
+
+
 def document(d, p, item, key):
     """Copy the authoritative text and only the writer's actual information roots."""
     f = _facts(d)[key]
@@ -65,8 +71,9 @@ def publish(d, p, item):
     place = "place:" + p.get("location", "")
     if item["holder"] != place or item["visibility"] != "visible":
         return
+    catalog = _facts(d)
     for entry in item["entries"]:
-        if entry.get("fact") and entry["author"] == p["id"]:
+        if current_entry(catalog, entry) and entry["author"] == p["id"]:
             _artifact_event(d, p["id"], item, "publish", entry["fact"], entry["origins"], place)
 
 
@@ -85,9 +92,8 @@ def discover(d, p, item, kind, result):
             offers.extend(link.get("commissions", []))
     if kind == "read":
         for entry in item["entries"]:
-            key = entry.get("fact")
-            if key and catalog.get(key, {}).get("text") == entry.get("text"):
-                roots[key].update(entry["origins"])
+            if current_entry(catalog, entry):
+                roots[entry["fact"]].update(entry["origins"])
     for key, sources in roots.items():
         fact = catalog.get(key)
         if not fact or fact.get("archived") or not sources:

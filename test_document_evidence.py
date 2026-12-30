@@ -189,3 +189,18 @@ def test_archive_keeps_history_and_prevents_reissue(scene):
         lore.validate_step(d, dict(kind="learn", fact="story"), "Bram")
     s = dict(id="talk", active=["Ada", "Bram"], players=[], location="", status="open")
     assert not any(row["target"]["fact"] == "story" for row in lore.choices(d, "Ada", s))
+
+
+def test_stale_copy_cannot_publish_or_teach_revised_claim(scene):
+    d, book, copy, rock = scene
+    act(d, "Ada", "take", copy)
+    act(d, "Ada", "document", copy, target="story")
+    d["world"]["facts"][1]["text"] = "The casting was diluted."
+    act(d, "Ada", "place", copy)
+    old = act(d, "Bram", "read", copy)
+    assert old["entries"][0]["text"] == "The casting was pure."
+    assert not lore.known(d, "Bram")
+    assert not any(e["kind"] == "publish" for e in lore._events(d))
+    act(d, "Ada", "document", copy, target="story")
+    assert act(d, "Bram", "read", copy)["learned"][0]["text"] == "The casting was diluted."
+    assert any(e["kind"] == "publish" for e in lore._events(d))
