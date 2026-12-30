@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import activity
 import engine
+import employment
 import roads
 import sky
 import sleep
@@ -42,7 +43,20 @@ def signals(w, p):
                 if a["minutes_until"] <= 30 and a["start"] not in c.get("checked_meetings", [])]
     if meetings:
         triggers.append("Appointment starting soon or in progress")
-    return triggers, [a["start"] for a in meetings]
+    checks = [a["start"] for a in meetings]
+    work = employment.summary(w, p)
+    if (work and work["required"] and work["status"] != "break"
+            and work["starts_in_minutes"] <= 30):
+        # The same local start identifies the shift before and after midnight.
+        local = now.astimezone(ZoneInfo(w["timezone"]))
+        day = (local + timedelta(minutes=work["starts_in_minutes"])).date()
+        if work["status"] != "upcoming" and local.strftime("%H:%M") < work["start"]:
+            day -= timedelta(days=1)
+        key = f"work:{day}T{work['start']}"
+        if key not in c.get("checked_meetings", []):
+            triggers.append("Required work shift starting soon or in progress")
+            checks.append(key)
+    return triggers, checks
 
 
 async def decide(w, p, triggers, providers, log, *, transport=None):
@@ -57,6 +71,9 @@ async def decide(w, p, triggers, providers, log, *, transport=None):
         intended_wake=c.get("wake_at"), previous_reason=c.get("wake_reason", ""),
         appointments=appointments(w, p, now)[:6], triggers=triggers,
     )
+    work = employment.summary(w, p)
+    if work:
+        context["work"] = work
     schema = engine._object(dict(
         hours=dict(type="number", minimum=0, maximum=240),
         reason=dict(type="string"),
@@ -65,7 +82,7 @@ async def decide(w, p, triggers, providers, log, *, transport=None):
         "You are this sleeping character. Choose hours 0 to wake now, or "
         "choose 0.5 to 240 hours to continue sleeping until your next check. "
         "Choose independently based on your own preferences, fatigue (0 fully rested, "
-        "100 exhausted), personal goals, daylight, appointments and interruptions. "
+        "100 exhausted), personal goals, daylight, appointments, work shifts and interruptions. "
         "Give a short in-character reason, not hidden reasoning. Do not speak or act. "
         "World rules: " + w.get("rules", "") + "\nCharacter rules: " + p.get("rules", "")
     )

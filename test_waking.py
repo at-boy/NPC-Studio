@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import pytest
 
 import engine
+import employment
 import life
 import roads
 import server
@@ -93,6 +94,8 @@ def test_model_plans_sleep(monkeypatch):
         assert context["self"]["physical"]["rhythm"]["kind"]=="evening"
         assert context["fatigue_rules"]["minutes_until_exhaustion"]==720
         if "sleep_hours" in schema["properties"]:
+            assert context["world"]["scene"]["work"]["start"] == "09:00"
+            assert "world.scene.work" in system
             assert {"choice", "plan", "travel"}.isdisjoint(schema["properties"])
             log["response"]=json.dumps(dict(sleep_hours=3.5,wake_reason="Catch the ferry"))
             return
@@ -101,7 +104,7 @@ def test_model_plans_sleep(monkeypatch):
         log["response"]=json.dumps(choice)
     monkeypatch.setattr(engine,"_generate",model)
     actor=dict(NPC,physical=dict(fatigue=50,rhythm=dict(kind="evening",awake_hours=24,sleep_hours=6)))
-    choice=asyncio.run(engine.decide(actor,dict(options={"Sleep":("sleep","")}),[],[],
+    choice=asyncio.run(engine.decide(actor,dict(options={"Sleep":("sleep","")}, scene=dict(work=dict(start="09:00"))),[],[],
                        dict(messages=[],ambient=True),PROVIDERS,lambda _:None,{}))
     assert choice["sleep_hours"]==3.5 and choice["wake_reason"]=="Catch the ferry"
 
@@ -171,3 +174,36 @@ def test_wake_only_accepts_a_single_valid_duration(monkeypatch):
         raw=json.dumps(dict(hours=duration,reason="My choice"))
         result=asyncio.run(waking.decide(w,p,["Sunrise"],PROVIDERS,{}))
         assert result==dict(rise=duration==0,hours=duration,reason="My choice")
+
+
+def test_required_shift_check_once_across_midnight(client, monkeypatch):
+    d = server.worlds["default"]
+    p = next(iter(d["npcs"].values()))
+    w = d["world"]
+    w.update(speed=0, timezone="UTC", clock_world="2030-01-01T22:59:00+00:00",
+             locations=[dict(id="forge", name="Forge")])
+    p["workplaces"] = employment.validate(w, [dict(location="forge", start="23:30", end="05:00")])
+    p.update(condition={}, schedule=[])
+    sleep.init(w, p)
+    p["condition"]["fatigue"] = 80
+    sleep.begin(w, p, "sleep", hours=6, reason="Rest")
+    assert not waking.signals(w, p)[0]
+    w["clock_world"] = "2030-01-01T23:00:00+00:00"
+    shift = p["workplaces"][0]
+    shift["required"] = False
+    assert not waking.signals(w, p)[0]
+    shift["required"] = True
+    assert waking.signals(w, p)[1] == ["work:2030-01-01T23:30"]
+
+    async def model(n, providers, context, schema, system, partial, log, transport):
+        assert context["work"]["location"] == "Forge"
+        assert context["work"]["starts_in_minutes"] == 30
+        log["response"] = json.dumps(dict(hours=4, reason="Still exhausted"))
+
+    monkeypatch.setattr(engine, "_generate", model)
+    client.portal.call(server.wake_once, d, p)
+    assert p["condition"]["state"] == "sleeping"
+    w["clock_world"] = "2030-01-02T00:15:00+00:00"
+    assert not waking.signals(w, p)[0]
+    p["condition"]["checked_meetings"] = []
+    assert waking.signals(w, p)[1] == ["work:2030-01-01T23:30"]
