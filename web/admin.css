@@ -140,3 +140,12 @@ dialog input[type=datetime-local]{min-width:0}
 }
 .card .character-name{font:inherit;background:transparent;color:inherit;border:0;text-align:left;padding:0;white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .card .character-name:hover{text-decoration:underline}
+.routing fieldset{margin:0;padding:0;min-width:0;border:0}
+.routing fieldset[data-modes]:has(legend){padding:12px 0;border-top:1px solid var(--line)}
+.routing legend{font:21px var(--serif);padding:0 10px 0 0}
+.routing .grid{align-items:end}
+.routing :is(select,input){min-width:0}
+.routing .actions{background:var(--card)}
+.routing .actions small{margin-right:auto}
+#log-summary{display:grid;grid-template-columns:minmax(0,1fr);gap:22px}
+#log-list .inline small{min-width:0}
