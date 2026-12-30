@@ -950,6 +950,12 @@ def character_board(d):
             verb = "In conversation with"
         return verb + " " + ", ".join(peers) if peers else "In public chat"
 
+    journal = {key: dict(total=0, active=0) for key in roster}
+    for quest in d.get("quests", {}).values():
+        for key in {quest.get("assignee"), quest.get("issuer")} & journal.keys():
+            journal[key]["total"] += 1
+            if key == quest["assignee"] and quest["status"] == "active":
+                journal[key]["active"] += 1
     counts = {key: sum(n.get("inventory", {}).values()) for key, n in roster.items()}
     for item in d.get("items", {}):
         root = list(goods._chain(d["items"], item))[-1]["holder"]
@@ -960,7 +966,7 @@ def character_board(d):
                 rows=[dict(id=k, name=n["name"], status=n.get("status"),
                            current=current(k, n), last=latest.get(k), rhythm=sleep.profile(n),
                            location=activity.place(w, n.get("location", "")),
-                           condition=waking.display_condition(w, n), inventory=counts[k],
+                           condition=waking.display_condition(w, n), inventory=counts[k], quests=journal[k],
                            appointments=len(n.get("schedule", [])),
                            memories=len(n.get("memories", [])),
                            relationships=len(n.get("relationships", {})))

@@ -41,3 +41,17 @@ def test_board_reports_activity_without_transcripts(client, monkeypatch):
     monkeypatch.delitem(server.tasks, "sample")
     client.cookies.clear()
     assert client.get(path).status_code == 401
+
+
+def test_live_quest_totals_distinguish_own_work_and_issued_offers(client):
+    d = server.worlds["default"]
+    a,b = list(d["npcs"])[:2]
+    d["quests"] = {"x":dict(assignee=a, issuer=a, status="active"),
+                   "y":dict(assignee=b, issuer=a, status="offered"),
+                   "z":dict(assignee=a, issuer="admin", status="completed")}
+    def counts():
+        return {r["id"]:r["quests"] for r in client.get(W+"/admin/characters").json()["rows"]}
+    assert counts()[a] == dict(total=3,active=1)
+    assert counts()[b] == dict(total=1,active=0)
+    d["quests"]["y"]["status"]="active"
+    assert counts()[b]["active"]==1 and counts()[a]["active"]==1

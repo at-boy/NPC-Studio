@@ -703,6 +703,11 @@ function characterBoard(body){
         (last.failed?"Last attempt failed · ":"Last action · ")+last.summary:"No action recorded yet";
       card.querySelector(".current-activity small").textContent=last?stamp(last.at):"";
       card.querySelector(".rhythm-button span").textContent=rhythmLine(r);
+      const journal=r.quests||{
+        total:characterQuests(data.quests,n.id,"all","all").length,
+        active:characterQuests(data.quests,n.id,"assignee","active").length
+      };
+      card.querySelector('[data-cmd="actorQuests"]').textContent="Quests · "+journal.active+" active · "+journal.total+" total";
       card.querySelector(".vitals").textContent=n.status==="draft"?"Approve a home to release this character.":conditionLine(r);
       card.querySelectorAll(".character-links button").forEach((btn,j)=>{
         const label=["Appointments","Memories","Relationships","Inventory"][j];
