@@ -2,6 +2,8 @@ import asyncio
 import json
 from datetime import datetime, timedelta
 
+import pytest
+
 import engine
 import life
 import roads
@@ -60,9 +62,11 @@ def test_wake_checks_failure_continue_then_rise(client, monkeypatch):
     p["condition"]["fatigue"]=50
     p["schedule"]=[dict(time="10:30",date="",minutes=60,mandatory=True,location="")]
     sleep.begin(w,p,"sleep",hours=6,reason="Night watch")
-    replies=iter(["{}",'{"rise":false,"hours":1,"reason":"Still tired"}',
-                  '{"rise":true,"hours":0,"reason":"My shift"}'])
+    replies=iter(["{}",'{"rise":true,"hours":1,"reason":"Conflicting"}',
+                  '{"hours":480,"reason":"Too long"}','{"hours":1,"reason":"Still tired"}',
+                  '{"hours":0,"reason":"My shift"}'])
     async def fake(n, providers, context, schema, system, partial, log, transport):
+        assert set(schema["properties"]) == {"hours", "reason"}
         assert context["appointments"] and context["triggers"]
         assert "messages" not in context and "users" not in context
         log["response"]=next(replies)
@@ -143,3 +147,27 @@ def test_solar_boundary_overrides_pending_quest_reservation(client, monkeypatch)
     w["clock_world"]="2030-01-01T06:00:00+00:00"
     client.portal.call(server.advance_clock,d)
     assert p["condition"]["state"]=="sleeping" and s["status"]=="ended"
+
+def test_wake_only_accepts_a_single_valid_duration(monkeypatch):
+    w=store.new_world("demo","World")["world"]
+    w.update(timezone="UTC",speed=0,clock_world="2030-01-01T04:30:00+00:00")
+    roads.init(w)
+    p=store.character("Test","")
+    p["location"]=""
+    sleep.init(w,p)
+    sleep.begin(w,p,"sleep",hours=3)
+    attempts=[]
+    async def fake(n, providers, context, schema, system, partial, log, transport):
+        attempts.append(raw)
+        log["response"]=raw
+    monkeypatch.setattr(engine,"_generate",fake)
+    for invalid in [True, -1, 0.1, 241, None, "0"]:
+        raw=json.dumps(dict(hours=invalid,reason="Invalid"))
+        attempts.clear()
+        with pytest.raises(ValueError):
+            asyncio.run(waking.decide(w,p,["Sunrise"],PROVIDERS,{}))
+        assert attempts==[raw,raw]
+    for duration in [0,0.5,240]:
+        raw=json.dumps(dict(hours=duration,reason="My choice"))
+        result=asyncio.run(waking.decide(w,p,["Sunrise"],PROVIDERS,{}))
+        assert result==dict(rise=duration==0,hours=duration,reason="My choice")

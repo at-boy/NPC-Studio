@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
+import engine
 import roads
 import sleep
 import store
@@ -141,7 +142,13 @@ def reflect(d, p, result, inspect=lambda _: None):
             set(schema["required"]) == set(schema["properties"]) == {"edits", "people"}
         )
         assert not schema["additionalProperties"]
-        inspect(json.loads(body["messages"][1]["content"]))
+        context = json.loads(body["messages"][1]["content"])
+        for output, source in [("edits", "episodes"), ("people", "people")]:
+            mapping = schema["properties"][output]
+            assert mapping["type"] == "object" and not mapping["additionalProperties"]
+            assert not mapping["required"]
+            assert set(mapping["properties"]) == set(context[source])
+        inspect(context)
         return stream(result)
 
     return asyncio.run(
@@ -185,13 +192,8 @@ def test_review_only_one_group_preserves_sources_and_recall(data, clock):
         data,
         p,
         dict(
-            edits=[
-                dict(reference="0", replacement="Trip map"),
-                dict(reference="1", replacement=""),
-            ],
-            people=[
-                dict(person="ben", notes=["Ben knows maps"], forget_relationship=True)
-            ],
+            edits={"0": "Trip map", "1": ""},
+            people={"ben": dict(notes=["Ben knows maps"], forget_relationship=True)},
         ),
         inspect,
     )
@@ -225,8 +227,8 @@ def test_update_remove_notes_and_protect_admin_relationship(data):
             data,
             p,
             dict(
-                edits=[],
-                people=[dict(person="ben", notes=notes, forget_relationship=True)],
+                edits={},
+                people={"ben": dict(notes=notes, forget_relationship=True)},
             ),
         )
         assert p["important"]["ben"] == notes
@@ -250,12 +252,12 @@ def test_bad_update_atomic(data, change):
             data,
             p,
             dict(
-                edits=[dict(reference="0", replacement="")],
-                people=[change],
+                edits={"0": ""},
+                people={change["person"]: {k:v for k,v in change.items() if k != "person"}},
             ),
         )
     assert p == before
-    assert reflect(data, p, dict(edits=[], people=[]))["reflect"] is False
+    assert reflect(data, p, dict(edits={}, people={}))["reflect"] is False
     assert p["memories"] == before["memories"]
 
 
@@ -324,7 +326,7 @@ def test_identical_edit_preserves_provenance_and_rewrites_stay_uncertain(data):
 
     def rewrite(value):
         return reflect(
-            data, p, dict(edits=[dict(reference="0", replacement=value)], people=[])
+            data, p, dict(edits={"0":value}, people={})
         )
 
     rewrite(original["text"])
@@ -335,3 +337,31 @@ def test_identical_edit_preserves_provenance_and_rewrites_stay_uncertain(data):
     rewrite("The vessel sank")
     assert p["memories"] == [dict(first, text="The vessel sank")]
     assert p["archive"] == [original, first]
+
+@pytest.mark.parametrize("invalid", [
+    '{"edits":{"0":"","0":"New text"},"people":{}}',
+    '{"edits":{"0":""},"people":{"ben":{"notes":[],"forget_relationship":false},"ben":{}}}',
+    '{"edits":{"1":"Wrong group"},"people":{}}',
+    '{"edits":{"0":"   "},"people":{}}',
+    '{"edits":{"0":""},"people":{"":{}}}',
+    '{"edits":{"0":""},"people":{},"edits":{}}',
+])
+def test_reflection_retries_ambiguous_edits_before_mutating(data, invalid, monkeypatch):
+    p = data["npcs"]["ada"]
+    p["memories"] = [
+        dict(text="Keep me", participants=["ada","ben"]),
+        dict(text="Private", participants=["ada","fay"]),
+    ]
+    before = deepcopy(p)
+    replies = iter([invalid, '{"edits":{"0":"New text"},"people":{}}'])
+    async def generate(actor, providers, context, schema, system, partial, log, transport):
+        assert actor == before
+        log["response"] = next(replies)
+    monkeypatch.setattr(engine, "_generate", generate)
+    result = asyncio.run(sleep.reflect(data, p, PROVIDERS, {}))
+    assert next(replies, None) is None
+    assert result["edits"] == [dict(reference="0", replacement="New text")]
+    assert p["memories"][0]["text"] == "New text"
+    assert p["memories"][1] == before["memories"][1]
+    assert p["archive"] == before["memories"][:1]
+    assert p["reflection_cursor"] == 1
