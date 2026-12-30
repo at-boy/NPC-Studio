@@ -3,7 +3,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STUDIO_DATA=/data
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY quests.py quest_links.py server.py store.py domain.py engine.py scenery.py roads.py community.py goods.py estate.py sleep.py life.py activity.py trial.py experience.py ./
+COPY routing.py quests.py quest_links.py server.py store.py domain.py engine.py scenery.py roads.py community.py goods.py estate.py sleep.py life.py activity.py trial.py experience.py ./
 COPY web ./web
 USER 1000:1000
 CMD ["sh","-c","umask 077; exec uvicorn server:app --no-access-log --host ${STUDIO_HOST:-127.0.0.1} --port ${STUDIO_PORT:-8780}"]

@@ -1,5 +1,5 @@
 import asyncio, sys, activity, trial
-import quests, quest_links
+import quests, quest_links, routing
 import re
 from store import trial_time
 from fastapi import Depends
@@ -231,10 +231,10 @@ async def review(d, p, section, b):
         )
         context["npcs"][key] = snapshot
         if section == "reflect":
-            result = await sleep.reflect(context, snapshot, providers, log)
+            result = await sleep.reflect(context, snapshot, routing.plan(providers, "reflection"), log)
         else:
             result = await estate.propose(
-                context, snapshot, b.get("parent", ""), providers, log
+                context, snapshot, b.get("parent", ""), routing.plan(providers, "authoring"), log
             )
         require(
             d["npcs"][key] is p
@@ -522,6 +522,8 @@ async def lifespan(app):
     tokens.clear()
     worlds = db.load()
     providers = read(db.root / "config/providers.json", DEFAULT.copy())
+    if "routing" in providers:
+        providers["routing"] = routing.validate(providers["routing"])
     if (
         not (db.root / "config/authentication.json").exists()
         or os.getenv("RESET_PASSWORD") == "1"
@@ -579,7 +581,7 @@ async def boundary(request: Request, call_next):
             allowed = allowed or (
                 request.method=="GET" and (suffix=="state" or re.fullmatch(r"sessions/[a-f0-9]{24}/messages",suffix))
                 or request.method=="POST" and (
-                    suffix in {"quests","admin/quests","admin/reoffer","admin/items","admin/grant","users","sessions","move","interact","wake","visit","depart"}
+                    suffix in {"quests","admin/quests","admin/reoffer","admin/providers","admin/items","admin/grant","users","sessions","move","interact","wake","visit","depart"}
                     or re.fullmatch(r"sessions/[a-f0-9]{24}/(messages|trade|cancel|end)",suffix)
                     or re.fullmatch(r"quests/[a-f0-9]{24}/(accept|decline|abandon)",suffix)
                 )
@@ -791,7 +793,7 @@ def exchange_summary(path, trial_mode):
     # Exchange files are immutable after commit. Never rewrite historical logs.
     try:
         record = read(path, {})
-        return dict(metrics=engine.metrics_for(record), **exchange_times(record, path, trial_mode))
+        return dict(**routing.summary(record), metrics=engine.metrics_for(record), **exchange_times(record, path, trial_mode))
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         logging.warning("Invalid model statistics in %s", path)
         return {}
@@ -819,7 +821,8 @@ async def manage(wid: str, req: Request):
         ],
         objects=d["world"]["objects"],
         items=list(d["items"].values()),
-        providers=providers,
+        providers=dict(providers, routing=providers.get("routing") or routing.defaults(providers)),
+        routing_editable=not LAB or PLAY,
         users=list(d["users"].values()),
         npcs=[dict(p, busy=p["id"] in busy) for p in d["npcs"].values()],
         logs=[log_summary(wid, row) for row in d["logs"].values()],
@@ -1145,8 +1148,13 @@ async def edit(wid: str, section: str, b: dict, req: Request):
     elif section == "providers":
         updated = {k: text(b.get(k), 256, True) for k in DEFAULT}
         require(updated["provider"] in ("llama.cpp", "ollama"))
+        if "routing" in b:
+            updated["routing"] = routing.validate(b["routing"])
+        elif "routing" in providers:
+            updated["routing"] = providers["routing"]
         db.commit({"config/providers.json": updated})
         providers = updated
+        return result
     elif section == "world":
         require(
             not tasks.keys() & d["sessions"].keys(),
@@ -1335,7 +1343,7 @@ async def history(wid: str, sid: str, username: str):
     return town.display(d, authorize(d, sid, username), find_user(d, username), view)
 
 
-def inputs(d, s, key, instant=None):
+def inputs(d, s, key, instant=None, plan=None):
     p = deepcopy(d["npcs"][key])
     p.setdefault("location", "")
     ids = [*s["active"], *s["players"]]
@@ -1438,7 +1446,7 @@ def inputs(d, s, key, instant=None):
                 key=lambda m: m["time"],
             )[-12:]
         s = dict(s, messages=heard)
-    return p, world, people, d["world"]["objects"], s, providers
+    return p, world, people, d["world"]["objects"], s, plan if plan is not None else providers
 
 
 async def generate(wid, sid):
@@ -1447,6 +1455,11 @@ async def generate(wid, sid):
             d = get(wid)
             s = session(d, sid)
             instant = roads.world_now(d["world"])
+            # A settings edit applies to the next round, including its linked memories.
+            config = providers
+            workload = routing.conversation(s)
+            decision_plan = routing.plan(config, workload)
+            memory_plan = routing.plan(config, "chat_memory" if workload == "chat" else "memory")
             narrator = s.get("narrator", False)
             ids = ["narrator"] if narrator else list(s["active"])
             if s.get("reply_to"):
@@ -1486,7 +1499,7 @@ async def generate(wid, sid):
                                 True,
                             ),
                             s["messages"],
-                            providers,
+                            decision_plan,
                             partial,
                             log,
                         )
@@ -1496,7 +1509,7 @@ async def generate(wid, sid):
                             if i not in served:
                                 served.append(i)
                         d["npcs"][i].pop("idle_since", None)
-                        args = deepcopy(inputs(d, s, i, instant))
+                        args = deepcopy(inputs(d, s, i, instant, decision_plan))
                         inputs_menu[i] = args[1]["options"]
                         heard_by[i] = args[4]["messages"][-24:]
                         if s.get("reply_to"):
@@ -1720,7 +1733,7 @@ async def generate(wid, sid):
                             facts,
                             group,
                             actor["revision"],
-                            providers,
+                            memory_plan,
                             save,
                             draft=draft,
                         )

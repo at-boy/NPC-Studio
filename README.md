@@ -237,3 +237,13 @@ For earlier administrator offers to NPCs, **Reoffer** applies the assignment rul
 In Items → Place item, choose a type, quantity and destination. Use Unowned and Visible for accessible supplies. Each placed copy gets an independent ID. In My inventory, enter a quantity next to a supply and choose Place here. Player deposits preserve ownership. The admin/items and interact deposit endpoints accept an integer quantity from 1 to 1000 per operation, defaulting to one. Unique objects remain singletons. Multi-item placement is atomic. The response includes all copy IDs and a quantity, and retains the first item ID for older clients. Phase 13 play-enabled trials record admin placements on the timeline.
 
 In My inventory and Trade or give, ordinary loose copies count together with supplies. Expand Inspect individual copies for individual actions. Unique, titled, concealed, written, writable, and container objects stay separate, as do contents inside a container. Offers leave ownership unchanged until accepted. Acceptance rechecks both parties, transfers net amounts using supplies first, and preserves each physical copy and its ID. The player state exposes combined counts in stock and the player's grouped IDs in stack_ids.
+
+## Phase 14 · Model routing
+
+In [Admin settings](/admin#settings), choose **Model routing**. This configuration applies to all worlds in this instance. New rounds use the saved configuration. In-flight rounds keep their original settings through memory generation.
+
+- **Single server** sends every workload to Primary, including memory and narration. It ignores NPC overrides and never retries on Secondary. To free the other GPU, stop its external model server separately after outstanding calls finish.
+- **Split by workload** lets you assign autonomous turns, autonomous memories, player chats, chat memories, narration, sleep reflection and home authoring independently. Each server can use its own llama.cpp or Ollama model. Use a trusted base URL reachable from the app, such as `http://127.0.0.1:18080` on host networking, and the model name or alias. The model servers control GPU selection. NPC overrides are inactive here too.
+- **App defaults and NPC overrides** keeps the original provider behavior with LLAMA_URL and OLLAMA_URL. Existing installations start in this mode.
+
+Optional fallback in split mode retries eligible availability failures once on the other server before output begins. Enable it only if both servers may receive those prompts. No scripted NPC choice replaces a failed model call. [Model logs](/admin#logs) show backend statistics and individual attempts, including failed attempts. Older records retain their original metadata.
