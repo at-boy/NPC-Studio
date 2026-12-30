@@ -82,7 +82,10 @@ def commit_transfer(d, key):
         o = tx["offer"]
         for a,b,g,w in (("sender","target","give","want"),("target","sender","want","give")):
             for item, amount in o[g].items():
-                emit(o[a],o[b],item,amount-o[w].get(item,0))
+                copies = tx.get("moved", {}).get(o[a], {}).get(item, [])
+                emit(o[a],o[b],item,amount-o[w].get(item,0)-len(copies))
+                for copy in copies:
+                    emit(o[a],o[b],copy,1)
     if events:
         quests.advance(d, events)
 

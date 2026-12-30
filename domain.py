@@ -165,6 +165,26 @@ def receipt(d, recipient, other, text):
         recipient["feedback"] = (recipient.get("feedback", []) + [event])[-3:]
 
 
+def stack_ids(d, p):
+    """Only interchangeable, visible, directly held copies can fill a type order."""
+    kinds = {o["id"] for o in d["world"]["objects"] if o.get("portable", True)
+             and not any(o.get(flag) for flag in ("unique", "container", "writable"))}
+    groups = {}
+    for item in d.get("items", {}).values():
+        if (item["holder"] == "person:" + p["id"] and item["owner"] == p["id"]
+                and item["type"] in kinds and item["visibility"] == "visible"
+                and not item["title"] and not item["entries"]):
+            groups.setdefault(item["type"], []).append(item["id"])
+    return groups
+
+
+def stock(d, p):
+    totals = dict(p["inventory"])
+    for kind, copies in stack_ids(d, p).items():
+        totals[kind] = totals.get(kind, 0) + len(copies)
+    return totals
+
+
 def trade(d, s, actor, b):
     op = b.get("operation")
     require(op in ("offer", "counter", "accept", "reject"), "Unknown trade")
@@ -189,9 +209,12 @@ def trade(d, s, actor, b):
         409,
     )
 
+    moved = {}
+
     def owns(p, items):
+        totals = stock(d,p)
         require(
-            all(p["inventory"].get(k, 0) >= q for k, q in items.items()),
+            all(totals.get(k, 0) >= q for k, q in items.items()),
             "Insufficient inventory",
             409,
         )
@@ -236,30 +259,34 @@ def trade(d, s, actor, b):
             )
             owns(other, old["give"])
             owns(a, old["want"])
-            for p, src, dst in [
-                (other, old["give"], old["want"]),
-                (a, old["want"], old["give"]),
-            ]:
-                require(
-                    all(
-                        p["inventory"].get(k, 0) + v - src.get(k, 0) <= 10**9
-                        for k, v in dst.items()
-                    ),
-                    "Inventory limit reached",
-                    409,
-                )
-            for p, src, dst in [
-                (other, old["give"], old["want"]),
-                (a, old["want"], old["give"]),
-            ]:
-                p["revision"] = uid()
-                stock = p["inventory"]
-                for k, v in src.items():
-                    stock[k] -= v
-                    if not stock[k]:
-                        del stock[k]
-                for k, v in dst.items():
-                    stock[k] = stock.get(k, 0) + v
+            transfers = []
+            for sender, recipient, give, want in (
+                (other, a, old["give"], old["want"]),
+                (a, other, old["want"], old["give"]),
+            ):
+                copies = stack_ids(d, sender)
+                receiving = stock(d, recipient)
+                for kind, count in give.items():
+                    net = count - want.get(kind, 0)
+                    if net <= 0:
+                        continue
+                    require(receiving.get(kind, 0) + net <= 10**9, "Inventory limit reached", 409)
+                    units = min(net, sender["inventory"].get(kind, 0))
+                    ids = copies.get(kind, [])[:net-units]
+                    transfers.append((sender, recipient, kind, units, ids))
+            for sender, recipient, kind, units, ids in transfers:
+                if units:
+                    sender["inventory"][kind] -= units
+                    if not sender["inventory"][kind]:
+                        del sender["inventory"][kind]
+                    incoming = recipient["inventory"]
+                    incoming[kind] = incoming.get(kind, 0) + units
+                if ids:
+                    moved.setdefault(sender["id"], {})[kind] = ids
+                    for key in ids:
+                        d["items"][key].update(holder="person:"+recipient["id"],
+                                               owner=recipient["id"], found=[])
+            a["revision"], other["revision"] = uid(), uid()
         old["status"] = "accepted" if op == "accept" else "rejected"
     if op == "accept":
         names = {obj["id"]: obj["name"] for obj in d["world"]["objects"]}
@@ -284,7 +311,7 @@ def trade(d, s, actor, b):
         )[op] + other["name"] + "."
     message(s, a, action=action)
     return dict(
-        session=s["id"], actor=actor, operation=op, offer=dict(offer), time=now()
+        session=s["id"], actor=actor, operation=op, offer=dict(offer), time=now(), moved=moved
     )
 
 

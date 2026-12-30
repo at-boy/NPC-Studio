@@ -274,7 +274,10 @@ def options(d, p, s, ids, world):
     by_id = {v["id"]:v for v in visible}
     nearby = world["scene"]["nearby_objects"] = []
     carried = p["visible_gear"] = []
+    grouped = {key for group in goods.stack_ids(d,p).values() for key in group}
     for v in visible:
+        if v["id"] in grouped:
+            continue
         chain = list(goods._chain(d["items"],v["id"]))
         if chain[-1]["holder"] == "person:" + p["id"]:
             record = dict(name=(v["title"] or v["name"])[:100], quantity=1, copy=v["id"][:6])

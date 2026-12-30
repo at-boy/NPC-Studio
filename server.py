@@ -18,7 +18,7 @@ from pathlib import Path
 from time import time
 
 import engine, estate, goods, life, sleep, experience
-from domain import available_npc
+from domain import stock, stack_ids, available_npc
 import community as town
 import roads
 from fastapi import HTTPException
@@ -726,7 +726,7 @@ async def state(wid: str, username: str = ""):
             if u and q != u and q["location"] == u["location"]
         ],
         objects=w["objects"],
-        user=u,
+        user=dict(u,stock=stock(d,u),stack_ids=stack_ids(d,u)) if u else u,
         quests=quest_links.journals(d,u["id"]) if u else [],
         quest_options=quest_links.options(d,u) if u else {},
         npcs=[
@@ -735,6 +735,7 @@ async def state(wid: str, username: str = ""):
                     k: p[k]
                     for k in ("id", "name", "description", "inventory", "portrait")
                 },
+                stock=stock(d,p),
                 busy=p["id"] in busy or not available_npc(p),
                 sleeping=not available_npc(p),
                 resting=p["condition"]["state"] == "resting",
@@ -1392,7 +1393,7 @@ def inputs(d, s, key, instant=None):
                 id=i,
                 name=other["name"],
                 description=other.get("description", ""),
-                inventory=other["inventory"],
+                inventory=stock(d,other),
                 last_met=met,
             )
         )
@@ -1409,6 +1410,8 @@ def inputs(d, s, key, instant=None):
                             if v[0] != "private" or v[1] in ids}
     life.options(d, p, s, ids, world)
     quest_links.add_choices(d, p, world, ids, s)
+    # Only the model projection combines supply counts with grouped carried copies.
+    p["inventory"] = stock(d,p)
     if quest_links.waiting(d,s,key):
         p["physical"]["awaiting_quest_reply"] = "Departures wait for an answer or 90 real seconds from the offer."
         world["options"] = {label:pair for label,pair in world["options"].items()

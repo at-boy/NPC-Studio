@@ -1,6 +1,6 @@
 """Individual props and containers, separate from the fungible inventory ledger."""
 
-from domain import person, receipt, require, text
+from domain import stack_ids, person, receipt, require, text
 from store import now, uid
 
 _FLAGS = dict(
@@ -251,6 +251,10 @@ def options(d, p):
             menu[name]["target"] = target
 
     add("Search this place", "search", "")
+    if p["id"] in d["users"]:
+        for key in stack_ids(d, p):
+            if key not in p["inventory"]:
+                add("Place one " + types[key]["name"] + " from inventory", "deposit", key)
     for key, quantity in p["inventory"].items():
         t = types[key]
         if quantity and t["portable"] and not t["unique"]:
@@ -344,14 +348,21 @@ def act(d, p, b):
         return dict(id=key, message=f"Gave 1 {title} to {other['name']}.")
     if op == "deposit":
         n = quantity(b)
-        require(n <= p["inventory"][key], "Insufficient inventory", 409)
-        item = place_many(d, dict(type=key, holder=place, owner=actor, quantity=n))
-        p["inventory"][key] -= n
-        if not p["inventory"][key]:
-            del p["inventory"][key]
+        units = min(n, p["inventory"].get(key, 0))
+        ids = stack_ids(d,p).get(key, [])[:n-units]
+        require(len(ids) + units == n, "Insufficient inventory", 409)
+        if units:
+            batch = place_many(d, dict(type=key, holder=place, owner=actor, quantity=units))
+            p["inventory"][key] -= units
+            if not p["inventory"][key]:
+                del p["inventory"][key]
+        for copy in ids:
+            items[copy].update(holder=place, found=[])
+        if units:
+            ids.extend(batch["ids"])
         p["revision"] = uid()
         count = f"{n} × " if n > 1 else ""
-        return dict(id=item["id"],ids=item["ids"],quantity=n,
+        return dict(id=ids[0],ids=ids,quantity=n,
                     message=f"Placed {count}{types[key]['name']} here.")
     if op == "search":
         holder = "item:" + key if key else place

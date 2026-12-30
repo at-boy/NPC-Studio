@@ -168,8 +168,9 @@ function items(stock){
   if(!list.children.length)list.append(el("p","No items yet."));
   return list;
 }
+const stockOf=p=>p.stock??p.inventory??{};
 function sheet(n){
-  showModal(n.name,cover(n),el("p",n.description),el("h3","Inventory"),items(n.inventory));
+  showModal(n.name,cover(n),el("p",n.description),el("h3","Inventory"),items(stockOf(n)));
 }
 // The server supplies the exact menu for this person at this location.
 // Keep document contents in this panel only, never in the conversation log.
@@ -250,7 +251,7 @@ function editDocument(label,body){
   panel.result=null;drawGoods(true);area.focus();
 }
 function placeSupplies(label,body){
-  const max=Math.min(1000,data.user.inventory[body.id]);
+  const max=Math.min(1000,stockOf(data.user)[body.id]);
   const form=el("form","","writing"),wrap=el("label","Quantity to place here");
   const amount=el("input");
   amount.type="number";amount.min=1;amount.max=max;amount.value=1;
@@ -281,8 +282,10 @@ function drawGoods(force=false){
       "Your name is recorded. Anyone with access to the document can read the entry.";
     return;
   }
-  if(!force&&!changed("goods",[goods(),data.actions,data.user.inventory,data.objects]))return;
-  if(force)painted.goods=JSON.stringify([goods(),data.actions,data.user.inventory,data.objects]);
+  const stock=stockOf(data.user),copies=data.user.stack_ids||{};
+  const snapshot=[goods(),data.actions,stock,copies,data.objects];
+  if(!force&&!changed("goods",snapshot))return;
+  if(force)painted.goods=JSON.stringify(snapshot);
   const root=$("content").querySelector(".goods");
   if(!root)return;
   root.replaceChildren();
@@ -325,23 +328,40 @@ function drawGoods(force=false){
     }
     return;
   }
+  const grouped=new Set();
   if(!bag){
     root.append(el("h3",placeName(here())));
     for(const [label,body] of actions(""))root.append(actionButton(label,body));
   }else{
     root.append(el("h3","Supplies"));
-    const stacks=data.objects.filter(o=>data.user.inventory?.[o.id]);
+    const stacks=data.objects.filter(o=>stock[o.id]);
     if(!stacks.length)root.append(el("p","No supplies yet."));
     for(const obj of stacks){
       const row=el("article","","stock");
-      row.append(el("strong",obj.name+" × "+data.user.inventory[obj.id]));
+      row.append(el("strong",obj.name+" × "+stock[obj.id]));
       if(obj.description)row.append(el("small",obj.description));
       for(const [label,body] of actions(obj.id))row.append(actionButton(label,body));
+      const ids=copies[obj.id]||[];
+      if(ids.length){
+        ids.forEach(id=>grouped.add(id));
+        const list=el("details");
+        list.append(el("summary","Inspect individual copies ("+ids.length+")"));
+        list.ontoggle=()=>{
+          if(!list.open||list.children.length>1)return;
+          const byId=new Map(goods().map(item=>[item.id,item]));
+          for(const id of ids){
+            const item=byId.get(id);
+            if(item)list.append(itemButton(item));
+          }
+        };
+        row.append(list);
+      }
       root.append(row);
     }
   }
+  const visible=goods().filter(row=>!grouped.has(row.id)&&carried(row)===bag);
+  if(bag&&grouped.size&&!visible.length)return;
   root.append(el("h3",bag?"Carried objects":"Visible objects"));
-  const visible=goods().filter(row=>carried(row)===bag);
   if(!visible.length)root.append(el("p",bag?"Nothing carried.":"Nothing visible here."));
   for(const row of visible)root.append(itemButton(row));
 }
@@ -676,8 +696,8 @@ function trade(previous){
       if(!values.length)fields.append(el("p","No items available."));
       return ()=>Object.fromEntries(values.filter(([,input])=>input.valueAsNumber>0).map(([id,input])=>[id,input.valueAsNumber]));
     }
-    const give=quantities("You give",data.user.inventory,previous?.want);
-    const want=quantities("You request",receiver.inventory,previous?.give);
+    const give=quantities("You give",stockOf(data.user),previous?.want);
+    const want=quantities("You request",stockOf(receiver),previous?.give);
     const submit=button(previous?"Send counteroffer":"Send offer",()=>{
       for(const input of fields.querySelectorAll("input"))if(!input.reportValidity())return;
       const terms={target:receiver.id,give:give(),want:want()};
