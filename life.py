@@ -99,6 +99,10 @@ def protect(d, revised):
     w = d["world"]
     previous = {l["id"]: l for l in w["locations"]}
     fresh = {l["id"]: l for l in revised}
+    for c in w.get("commissions",[]):
+        via = (c.get("reward") or {}).get("via", "")
+        if via.startswith("place:") and via[6:]:
+            require(via[6:] in fresh, "Location reserved for a commission reward",409)
     for q in d.get("quests", {}).values():
         via = (q.get("reward") or {}).get("via", "")
         if q["status"] in ("active", "offered") and via.startswith("place:") and via[6:]:

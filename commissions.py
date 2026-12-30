@@ -57,6 +57,9 @@ def init(d, raw, key):
             "Unknown qualifying information")
     steps = raw.get("steps")
     require(isinstance(steps,list) and 1 <= len(steps) <= 24,"Enter 1 to 24 steps")
+    require(all(isinstance(s,dict) and isinstance(s.get("kind"),str)
+                and isinstance(s.get("target",""),str) and isinstance(s.get("commission",""),str)
+                for s in steps), "Invalid objective")
     reward = quests.reward_spec(d, raw.get("reward"), "")
     c = dict(id=key, title=text(raw.get("title"),160,True), chain=text(raw.get("chain",""),120),
              giver=giver, eligible=candidates, audience=audience, policy=policy, limit=limit,
@@ -106,7 +109,7 @@ def accepted(rows):
 
 def satisfied(d,c):
     count = sum(q["status"]=="completed" for q in records(d,c))
-    return count >= (c["limit"] if c["policy"]=="cooperative" else 1)
+    return count >= c["limit"]
 
 
 def status(d,c):
@@ -195,7 +198,7 @@ def current_parent(d,child):
 
 def sync(d):
     """Close stale offers and issue due administrator work. Never issue an NPC offer here."""
-    for q in list(d.get("quests",{}).values()):
+    for q in list(d.setdefault("quests",{}).values()):
         if not q.get("parent"):
             continue
         if not current_parent(d,q):
@@ -252,7 +255,7 @@ def add_choices(d,p,world,ids,session):
     menu=world["options"]
     private=not session.get("public")
     targets=[i for i in ids if i!=key] if private else []
-    if p.get("private") and (len(targets)>1 or (not private and not session.get("ambient"))):
+    if p.get("private") and not (len(targets)==1 or (session.get("ambient") and len(ids)==1)):
         return
     def add(label,op,value):
         while label in menu:
@@ -260,10 +263,16 @@ def add_choices(d,p,world,ids,session):
         menu[label]=(op,value)
     notices=[]
     work=[c for c in d["world"].get("commissions",[]) if c["giver"]==key and status(d,c)=="available"]
+    if p.get("private") and targets:
+        work=[c for c in work if can_offer(d,c,targets[0])]
     offset=p.get("quest_cursor",0)%max(1,len(work))
-    for c in (work[offset:]+work[:3])[:3]:
+    ordered=work[offset:]+work[:offset]
+    ordered.sort(key=lambda c:not any(can_offer(d,c,i) for i in targets))
+    for c in ordered[:3]:
         willing=[i for i in targets if can_offer(d,c,i)]
-        names=[person(d,i)["name"] for i in c["eligible"] if can_offer(d,c,i)]
+        names=[person(d,i)["name"] for i in c["eligible"]
+               if (not p.get("private") or not targets or i in targets)
+               and not any(q["assignee"]==i for q in records(d,c))]
         notices.append(dict(title=c["title"],distribution="required duty" if c.get("required") else "optional",
                             recipients=names[:8] if c["eligible"] else c.get("audience","any"),
                             policy=c["policy"],reward=quests.reward_label(c.get("reward"))))
@@ -271,7 +280,7 @@ def add_choices(d,p,world,ids,session):
             add("Offer commission · "+c["title"]+" to "+person(d,i)["name"],"commission",(c["id"],i))
     if notices:
         p["physical"]["commissions"]=notices
-    if not targets:
+    if not targets or p.get("private"):
         return
     for q in [q for q in d.get("quests",{}).values() if q["assignee"]==key and can_delegate(d,q)][:3]:
         step=q["steps"][q["index"]]
@@ -294,6 +303,9 @@ def admin(d):
         if state=="scheduled":
             blockers.append(f"Opens at hour {c['starts']}")
         if state=="available":
+            if c["giver"]=="admin" and any(sum(q["assignee"]==i and q["status"] in ("offered","active")
+                    for q in d.get("quests",{}).values())>=3 for i in c["eligible"] if can_offer(d,c,i)):
+                blockers.append("Waiting for space in the recipient’s journal")
             if not any(can_offer(d,c,k) for k in [*d["npcs"],*d["users"]]):
                 blockers.append("No eligible new recipients")
             if c["policy"]=="cooperative":

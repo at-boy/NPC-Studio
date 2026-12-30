@@ -336,8 +336,9 @@ def _state_met(d, p, step):
     if step["kind"] in lore.KINDS:
         return lore.met(d,p["id"],step)
     if step["kind"]=="recruit":
-        return any(q.get("commission")==step["commission"] and q["issuer"]==p["id"]
-                   and "accepted_at" in q for q in d.get("quests",{}).values())
+        c=commissions.catalogue(d).get(step["commission"])
+        return bool(c and c["giver"]==p["id"] and sum("accepted_at" in q
+                    for q in commissions.accepted(commissions.records(d,c))) >= c["limit"])
     if step["kind"] == "visit":
         return _place(d, step["target"]) and p["location"] == step["target"]
     if step["kind"] == "meet":

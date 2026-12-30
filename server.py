@@ -477,6 +477,10 @@ def advance_clock(d):
             except HTTPException as error:
                 if error.status_code != 409:
                     raise
+    if not changed and w.get("commissions") and not w.get("experiment"):
+        before = [(q["id"],q["status"]) for q in d.get("quests",{}).values()]
+        commissions.sync(d)
+        changed = before != [(q["id"],q["status"]) for q in d["quests"].values()]
     if changed:
         reconcile(d)
         save(d)
@@ -1016,7 +1020,7 @@ async def account(wid: str, op: str, b: dict, req: Request, response: Response):
         town.seen[u["id"]] = time()
         if LAB and PLAY and d["world"]["experiment"]["status"] == "running":
             async with asynccontextmanager(player_clock)():
-                player_marker(d, u, "player_from", "First player entered Greyhaven")
+                player_marker(d, u, "player_from", "First player entered " + d["world"]["name"])
                 save(d)
     return result
 
@@ -1374,6 +1378,8 @@ async def edit(wid: str, section: str, b: dict, req: Request):
                 promised = any(q["status"] in ("offered", "active")
                                and (q.get("reward") or {}).get("type") == key
                                for q in d.get("quests", {}).values())
+                promised = promised or any((c.get("reward") or {}).get("type")==key
+                                           for c in w.get("commissions",[]))
                 require(not promised and not any(i.get("reward_for") for i in owned),
                         "This item must remain portable and non-unique for quest rewards", 409)
             obj.update(result)
@@ -1452,7 +1458,7 @@ def authorize(d, sid, username):
 def player(d, b):
     u = find_user(d, b.get("username"))
     require(u, "Choose a username first")
-    player_marker(d, u, "player_from", "First player entered Greyhaven")
+    player_marker(d, u, "player_from", "First player entered " + d["world"]["name"])
     town.seen[u["id"]] = time()
     return u
 
