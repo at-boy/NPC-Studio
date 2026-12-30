@@ -1,7 +1,7 @@
 """World-clock physiology and model-directed sleep reflection.
 
-Awake fatigue rises by five points an hour. Exhaustion at 100 forces sleep.
-A one-hour rest recovers ten points. Eight hours of sleep recovers 100.
+The configured active and sleep spans set fatigue rates. Only a model
+decision ends sleep in a live world. Short rests still last one hour.
 Comfort adds up to 50% to recovery speed. Four sleeping hours grant one
 reflection opportunity, never one per poll or missed night.
 """
@@ -12,7 +12,60 @@ from datetime import datetime, timedelta
 
 import engine
 import roads
-from domain import person, require
+from domain import person, require, text
+
+
+def profile(p):
+    raw = p.get("rhythm", {})
+    require(isinstance(raw, dict), "Invalid sleep profile")
+    kind = raw.get("kind", "flexible")
+    require(kind in ("flexible", "morning", "evening", "daylight", "nocturnal", "cycle"),
+            "Unknown sleep profile")
+
+    def span(field, default, limit):
+        value = raw.get(field, default)
+        require(type(value) in (float, int) and 1 <= value <= limit and value * 2 % 1 == 0,
+                f"Use half-hour steps between 1 and {limit} hours for {field}")
+        return value
+
+    return dict(kind=kind, awake_hours=span("awake_hours", 20, 240),
+                sleep_hours=span("sleep_hours", 8, 168),
+                preference=text(raw.get("preference", ""), 300))
+
+
+def _phase(w, stamp):
+    import sky
+    return sky.phase(w, stamp)
+
+
+def _forbidden(kind, phase):
+    return ((kind == "nocturnal" and phase["daylight"]) or
+            (kind == "daylight" and not phase["daylight"]))
+
+
+def _cycle_end(p):
+    c = p["condition"]
+    return datetime.fromisoformat(c.get("awake_since", c["updated"])) + timedelta(
+        hours=profile(p)["awake_hours"])
+
+
+def can_sleep(w, p):
+    """Offer voluntary sleep only outside an enforced active interval."""
+    return profile(p)["kind"] != "cycle" or roads.world_now(w) >= _cycle_end(p)
+
+
+def can_rise(w, p):
+    c = p["condition"]
+    if c["state"] != "sleeping":
+        return False
+    stamp = roads.world_now(w)
+    rhythm = profile(p)
+    if rhythm["kind"] == "cycle":
+        return stamp >= datetime.fromisoformat(c["started"]) + timedelta(
+            hours=rhythm["sleep_hours"])
+    if rhythm["kind"] in ("daylight", "nocturnal"):
+        return not _forbidden(rhythm["kind"], _phase(w, stamp))
+    return True
 
 
 def init(w, p):
@@ -22,6 +75,9 @@ def init(w, p):
     c.setdefault("state", "awake")
     c.setdefault("updated", roads.world_now(w).isoformat())
     c.setdefault("wake_at", "")
+    if w.get("model_waking"):
+        c.setdefault("awake_since", c["updated"])
+        c.setdefault("wake_reason", "")
     c.setdefault("comfort", 0)
     c.setdefault("started", "")
     for field in ("sleep_history", "permanent", "archive"):
@@ -73,11 +129,31 @@ def _bed(w, p):
         roads.move(w, p, target, admin=True)
 
 
-def _start(w, p, mode, stamp, comfort, forced=False):
+def _hours(value):
+    require(type(value) in (int, float) and 0.5 <= value <= 240, "Invalid sleep duration")
+    return timedelta(hours=value)
+
+
+def _start(w, p, mode, stamp, comfort, forced=False, hours=None, reason=""):
+    rhythm = profile(p)
+    duration = _hours(rhythm["sleep_hours"] if hours is None else hours)
+    reason = text(reason, 500)
+    until = stamp + (duration if mode == "sleep" else timedelta(hours=1))
     if mode == "sleep":
         _bed(w, p)
     c = p["condition"]
-    until = stamp + timedelta(hours=8 if mode == "sleep" else 1)
+    if w.get("model_waking") and mode == "sleep":
+        c.pop("retry_wake", None)
+        c.pop("checked_meetings", None)
+        c.pop("wake_requested", None)
+        c["wake_reason"] = reason
+        if rhythm["kind"] == "cycle":
+            until = max(until, stamp + timedelta(hours=rhythm["sleep_hours"]))
+        elif rhythm["kind"] in ("daylight", "nocturnal"):
+            phase = _phase(w, stamp)
+            if _forbidden(rhythm["kind"], phase):
+                key = "next_sunrise" if rhythm["kind"] == "daylight" else "next_sunset"
+                until = datetime.fromisoformat(phase[key])
     c.update(
         state="sleeping" if mode == "sleep" else "resting",
         started=stamp.isoformat(),
@@ -94,6 +170,8 @@ def _start(w, p, mode, stamp, comfort, forced=False):
             vehicle=_vehicle(w, p),
             arrival=roads._active(w).get(_vehicle(w, p), {}).get("end"),
             forced=forced,
+            initial_fatigue=c["fatigue"],
+            wake_reason=reason,
             comfort=comfort,
         )
     )
@@ -103,7 +181,7 @@ def _recover(p, stamp, finish):
     c = p["condition"]
     elapsed = (stamp - datetime.fromisoformat(c["updated"])).total_seconds() / 3600
     sleeping = c["state"] == "sleeping"
-    rate = (12.5 if sleeping else 10) * (1 + c["comfort"] / 200)
+    rate = (100 / profile(p)["sleep_hours"] if sleeping else 10) * (1 + c["comfort"] / 200)
     c.update(fatigue=max(0, c["fatigue"] - elapsed * rate), updated=stamp.isoformat())
     entry = p["sleep_history"][-1]
     if (
@@ -118,7 +196,58 @@ def _recover(p, stamp, finish):
     p["sleep_history"][-1].update(
         end=stamp.isoformat(), interrupted=stamp < datetime.fromisoformat(c["wake_at"])
     )
+    if sleeping and "awake_since" in c:
+        p["reflect_due"] = False
+        c["awake_since"] = stamp.isoformat()
+        c["wake_reason"] = ""
+        c.pop("wake_requested", None)
     c.update(state="awake", wake_at="", started="", comfort=0)
+
+
+def _deadline(w, p, prev):
+    """First physiological boundary. Never simulate missed model decisions."""
+    rhythm = profile(p)
+    span = rhythm["awake_hours"]
+    c = p["condition"]
+    limits = []
+    if c["state"] == "awake" and rhythm["kind"] != "cycle":
+        limits.append((prev + timedelta(hours=max(0, 100-c["fatigue"])*span/100),
+                       "exhaustion"))
+    kind = rhythm["kind"]
+    if kind == "cycle":
+        limits.append((max(prev, _cycle_end(p)), "active interval ended"))
+    elif kind in ("daylight", "nocturnal"):
+        phase = _phase(w, prev)
+        boundary = "next_sunset" if kind == "daylight" else "next_sunrise"
+        stop = prev if _forbidden(kind, phase) else datetime.fromisoformat(phase[boundary])
+        limits.append((stop, "daylight restriction"))
+    return min(limits, default=(None, ""))
+
+
+def _active(w, p, prev, stamp, exact):
+    c = p["condition"]
+    # A short rest never resets the sustained active interval.
+    if c["state"] == "resting":
+        end = datetime.fromisoformat(c["wake_at"])
+        deadline, _ = _deadline(w, p, prev)
+        stop = min(end, deadline) if deadline else end
+        if stamp < stop and not exact and stamp - prev < timedelta(minutes=5):
+            return False
+        _recover(p, min(stamp, stop), stamp >= stop)
+        if stamp < stop:
+            return True
+        prev, exact = stop, True
+    deadline, cause = _deadline(w, p, prev)
+    if stamp < deadline and not exact and stamp - prev < timedelta(minutes=5):
+        return False
+    hours = (min(stamp, deadline) - prev).total_seconds() / 3600
+    c["fatigue"] = min(100, c["fatigue"] + hours * 100/profile(p)["awake_hours"])
+    c["updated"] = min(stamp, deadline).isoformat()
+    if stamp >= deadline:
+        _start(w, p, "sleep", deadline, 0, True)
+        p["sleep_history"][-1]["cause"] = cause
+        _recover(p, stamp, False)
+    return True
 
 
 def advance(w, p, *, exact=False):
@@ -127,7 +256,12 @@ def advance(w, p, *, exact=False):
     c = p["condition"]
     stamp = roads.world_now(w)
     prev = datetime.fromisoformat(c["updated"])
-    if stamp <= prev:
+    model = w.get("model_waking")
+    if stamp < prev:
+        return False
+    if model and c["state"] != "sleeping":
+        return _active(w, p, prev, stamp, exact)
+    if stamp == prev:
         return False
     if c["state"] != "awake":
         end = datetime.fromisoformat(c["wake_at"])
@@ -141,7 +275,7 @@ def advance(w, p, *, exact=False):
             # Replaying arrivals after downtime may have advanced the vehicle
             # beyond this nap. Return home only if still asleep on arrival.
             arrival = entry.get("arrival")
-            if not arrival or datetime.fromisoformat(arrival) < end:
+            if model or not arrival or datetime.fromisoformat(arrival) < end:
                 _bed(w, p)
             entry["landed"] = True
             exact = True
@@ -149,6 +283,11 @@ def advance(w, p, *, exact=False):
             c["started"]
         ) >= timedelta(hours=4):
             exact = True
+        if model:
+            if not exact and stamp - prev < timedelta(minutes=5) and not prev < end <= stamp:
+                return False
+            _recover(p, stamp, False)
+            return True
         if stamp < end and not exact and stamp - prev < timedelta(minutes=5):
             return False
         _recover(p, min(end, stamp), stamp >= end)
@@ -183,7 +322,7 @@ def advance(w, p, *, exact=False):
     return True
 
 
-def begin(w, p, mode, comfort=0):
+def begin(w, p, mode, comfort=0, hours=None, reason=""):
     require(mode in ("sleep", "rest", "rise"), "Unknown rest action")
     require(type(comfort) in (float, int) and 0 <= comfort <= 100, "Invalid comfort")
     advance(w, p, exact=True)
@@ -194,11 +333,59 @@ def begin(w, p, mode, comfort=0):
         _recover(p, stamp, True)
     else:
         require(c["state"] == "awake", "Already resting or asleep", 409)
-        _start(w, p, mode, stamp, comfort)
+        _start(w, p, mode, stamp, comfort, hours=hours, reason=reason)
     return c
 
 
-def wake(w, p):
+def due(w, p):
+    """Return outstanding triggers until a validated decision consumes them."""
+    if not w.get("model_waking") or not can_rise(w, p):
+        return []
+    c = p["condition"]
+    stamp = roads.world_now(w)
+    entry = p["sleep_history"][-1]
+    since = datetime.fromisoformat(entry.get("last_check", c["started"]))
+    reasons = []
+    if c.get("wake_requested"):
+        reasons.append("Authorized crew wake request")
+    if stamp >= datetime.fromisoformat(c["wake_at"]):
+        reasons.append("Intended wake time")
+    if (c["fatigue"] <= 1e-8 < entry.get("initial_fatigue", 100)
+            and not entry.get("rested_checked")):
+        reasons.append("Fully rested")
+    phase = _phase(w, since)
+    for name in ("sunrise", "sunset"):
+        if since < datetime.fromisoformat(phase["next_" + name]) <= stamp:
+            reasons.append(name.capitalize())
+    return reasons
+
+
+def resolve(w, p, rise, hours, reason):
+    """Apply one model choice. Invalid or failed calls consume no trigger."""
+    require(type(rise) is bool, "Invalid wake decision")
+    reason = text(reason, 500)
+    duration = None if rise else _hours(hours)
+    require(can_rise(w, p), "Cannot wake now", 409)
+    advance(w, p, exact=True)
+    c = p["condition"]
+    stamp = datetime.fromisoformat(c["updated"])
+    entry = p["sleep_history"][-1]
+    entry["last_check"] = c["updated"]
+    if c["fatigue"] <= 1e-8:
+        entry["rested_checked"] = True
+    c.pop("wake_requested", None)
+    if rise:
+        _recover(p, stamp, True)
+    else:
+        c["wake_at"] = (stamp + duration).isoformat()
+        c["wake_reason"] = reason
+    entry.setdefault("wake_checks", []).append(dict(
+        at=stamp.isoformat(), rise=rise, hours=0 if rise else hours,
+        wake_at=c["wake_at"], reason=reason))
+    return c
+
+
+def request_wake(w, p):
     require(
         p.get("wakeable") is True and aboard(w, p),
         "Only designated crew in transit can be awakened",
@@ -207,7 +394,14 @@ def wake(w, p):
     require(p["condition"]["state"] == "sleeping", "Not asleep", 409)
     advance(w, p, exact=True)
     c = p["condition"]
-    if c["state"] == "sleeping":
+    c["wake_requested"] = c["updated"]
+    return c
+
+
+def wake(w, p):
+    c = request_wake(w, p)
+    if not w.get("model_waking") and c["state"] == "sleeping":
+        c.pop("wake_requested", None)
         _recover(p, datetime.fromisoformat(c["updated"]), True)
     return c
 
