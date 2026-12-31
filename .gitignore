@@ -1,6 +1,36 @@
-/data/
-/backups/
-/.env
+# Private worlds, trial copies, backups and exports
+data/
+backups/
+worlds/
+model-logs/
+/NPC-Studio-Lab/
+/bellwater-*/
+/greyhaven-*/
+/seed/
+/run/
+/runs/
+/exports/
+/reports/
+week-*-report.md
+
+# The store writes JSON under any STUDIO_DATA path, including custom ones.
+# Add a narrow exception only for reviewed, synthetic source fixtures.
+*.json
+*.jsonl
+*.ndjson
+*.tmp
+.writer.lock
+*.log
+*.bak
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+.env
+.env.*
+!.env.example
+
+# Local development
 /.venv/
 __pycache__/
 .pytest_cache/

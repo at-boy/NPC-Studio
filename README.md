@@ -2,6 +2,63 @@
 
 NPC Studio is an independent application for roleplaying, interactive storytelling and game development. Each character has one persistent life within a world, shared across users. The first release includes a sample world called Greyhaven. See the [implementation plan](PLAN.md) for the original design.
 
+## Quick start on Linux
+
+Use the `main` branch of [NPC Studio](https://github.com/at-boy/NPC-Studio). Run the application commands from the directory containing `run-podman.sh`. A fresh installation creates **Greyhaven** with Mira Vale, Rowan Flint and Nessa Reed. The [Bellwater study](#running-the-phase-21-bellwater-study) uses a separate, privately prepared world. No saved worlds, player accounts or model weights come with the code.
+
+### 1. Start a model server
+
+For the single-GPU example you need a Vulkan build of llama.cpp with `llama-server` on your PATH and a local Qwen3.5 GGUF. Set `MODEL` to your file. In the first terminal, run the following and leave it open.
+
+```bash
+MODEL="$HOME/models/Qwen3.5-4B-Q4_K_M.gguf"
+llama-server -m "$MODEL" --host 127.0.0.1 --port 18080 \
+  -ngl 99 -dev Vulkan0 --split-mode none --parallel 3 --ctx-size 24576 \
+  --alias live-qwen35 --reasoning-budget 0
+```
+
+This example allocates 8,192 context tokens per slot. If a compatible server is already running, reuse it. In a second terminal, check that the server is ready and lists the default alias `live-qwen35`.
+
+```bash
+curl -fsS http://127.0.0.1:18080/health
+curl -fsS http://127.0.0.1:18080/v1/models
+```
+
+### 2. Start NPC Studio
+
+Use Bash and rootless Podman as your normal user. The first build needs internet access to download the Python image and dependencies. In the second terminal, from the repository root, run
+
+```bash
+podman info
+./run-podman.sh
+```
+
+The launcher builds the current checkout and starts one server in the foreground. It uses host networking and listens on loopback. **Keep the terminal private.** On first launch it prints the initial admin password.
+
+### 3. Sign in and test a conversation
+
+1. Open [Admin](http://127.0.0.1:8780/admin), sign in with the generated password and change it in **Settings**. Check **Model routing** if your endpoint or model differs from the example.
+2. Open [Chat](http://127.0.0.1:8780/), choose Greyhaven and select **Register a new player**.
+3. Approve the request in **Admin → Users** for Greyhaven. Sign in to Chat, select an available character at your location and send a greeting.
+4. If the character does not reply, check **Model logs** and the model server terminal. The web interface can start even when inference is unavailable. The [interactive API docs](http://127.0.0.1:8780/docs) are on the same server.
+
+### 4. Stop, restart and update
+
+Run `podman stop npc-studio` from another terminal. Use `./run-podman.sh` again with the same data directory to resume. The model server runs separately. Stop it with Ctrl+C in its own terminal when finished.
+
+Before updating, stop the app and [back up the entire data directory](#json-and-recovery). After updating the checkout, rerun the launcher to rebuild. To replace a forgotten admin password, start with `./run-podman.sh --reset-password` using the same data directory. This retains the worlds and prints a new password.
+
+### Alternative launch with Python 3.13
+
+On Linux you can run the same application directly. Use one process per data folder. Stop the Podman version first. Run the setup commands once and repeat the final command to restart. Stop with Ctrl+C.
+
+```bash
+umask 077
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+STUDIO_DATA="$PWD/data" .venv/bin/python -m uvicorn server:app --no-access-log --host 127.0.0.1 --port 8780
+```
+
 ## Three interfaces
 
 - **Admin** manages worlds, characters, portraits, relationships, rules, knowledge, object types and inventories. Inspect or edit memories, browse every transcript and inspect model requests and responses. Start, step, run and end NPC conversations.
@@ -34,19 +91,29 @@ Support llama.cpp and Ollama, runtime provider and model selection, per-characte
 
 Generate a random admin password on first launch, display it once in the operator terminal and persist only a password hash. Allow password changes and an explicit launch option to generate a replacement and revoke earlier admin sessions. Player credentials are separate from administration and scoped by world. Use only on a trusted network.
 
-## Running the app
+## Network, storage and model settings
 
-From this repository run `./run-podman.sh` for local use. For phones on your trusted LAN, run the following with your current computer address.
+For phone access, stop the local instance and supply your computer's current LAN IPv4 address. Use the same address in the phone browser in place of `127.0.0.1`. The app serves plain HTTP. Use a trusted network and keep the model endpoints on loopback.
 
 ```bash
-STUDIO_HOST=127.0.0.1 ./run-podman.sh
+read -r -p "Computer LAN IPv4 address: " lan_ip
+STUDIO_HOST="${lan_ip:?Enter the computer address}" ./run-podman.sh
 ```
 
-Open [chat](http://127.0.0.1:8780/), [admin](http://127.0.0.1:8780/admin) or [interactive API docs](http://127.0.0.1:8780/docs). Replace the address with 127.0.0.1 for loopback. The server uses plain HTTP. Keep off the public internet. Browser sessions last twelve hours. Use a unique admin password. The initial random password is in the startup output, also available via `podman logs npc-studio` while that first container is running. Change it in Settings. Stop the container with `podman stop npc-studio`. To replace a forgotten password, restart with `./run-podman.sh --reset-password`, using the same address and data directory. This retains the worlds.
+| Launcher variable | Default | Purpose |
+| --- | --- | --- |
+| `STUDIO_HOST` | `127.0.0.1` | Address on which the app listens |
+| `STUDIO_PORT` | `8780` | Browser and API port |
+| `STUDIO_NAME` | `npc-studio` | Container name to use with `podman stop` |
+| `STUDIO_DATA` | `./data` in the checkout | Private storage mounted at `/data`. Use a dedicated absolute path outside Git for custom storage |
+| `LLAMA_URL` | `http://127.0.0.1:18080` | Default llama.cpp endpoint |
+| `OLLAMA_URL` | `http://127.0.0.1:11435` | Default Ollama endpoint |
 
-The launcher accepts STUDIO_HOST, STUDIO_PORT, STUDIO_DATA, STUDIO_NAME, LLAMA_URL and OLLAMA_URL. Default model endpoints are http://127.0.0.1:18080 and http://127.0.0.1:11435. Select models globally in Settings or override on an individual character. The model servers stay on loopback. Idle sessions close after 60 minutes by default. An admin can end sessions sooner. Restarting pauses autonomous play. Open sessions retain their participants until ended or expired.
+In **Admin → Settings → Model routing**, choose **Single server** for one model endpoint or **Split by workload** for two. Set the provider, endpoint and exact model name. Saved routes can override launcher defaults. For Ollama, select an installed model and set the endpoint to the port your Ollama server uses. See [model routing](#phase-14--model-routing) for workload choices.
 
 ## JSON and recovery
+
+**Keep simulation data out of Git.** Use a private directory outside the checkout for studies, exports and backups. The default `data/` folder is ignored. Git also ignores JSON files throughout this repository because they can contain credentials, conversations, model exchanges and player records. If a new source fixture needs JSON, review it and add a specific exception for that file. Keep startup logs and generated reports private. Check `git status --short` and `git diff --cached --name-only` before committing.
 
 Data lives under data/worlds. The app maps usernames to generated IDs so names cannot become filesystem paths. Each character has separate profile, backstory, personality, rules, knowledge, goals, foundational, memories, relationships and inventory JSON documents. Portrait uploads are stored as data URLs in profile.json. Each user's conversations folder groups JSON transcripts by character. The canonical group transcript is stored once per session. Timestamps use UTC. A pending journal replays interrupted multi-file writes at startup.
 
@@ -166,7 +233,7 @@ podman run -d --name npc-new-week --network host --userns keep-id \
 python3 study_report.py "$PWD/../NPC-Studio-Lab/new-week"
 ```
 
-Choose an unused port and the computer's actual LAN address. Keep the report private. It includes a list of gestures for manual review. Text matching flags candidates and can miss paraphrases or match harmless references. The counts for object interactions use the committed structured actions. A choice listed in a prompt counts as an opportunity, even when the NPC chooses a different action. Each decision can have multiple effects. Updating a goal or relationship means the model supplied an accepted value. It may be the same as the previous value.
+The example listens on loopback. For LAN viewing, change STUDIO_HOST to the computer's LAN address. Keep the report private. It includes a list of gestures for manual review. Text matching flags candidates and can miss paraphrases or match harmless references. The counts for object interactions use the committed structured actions. A choice listed in a prompt counts as an opportunity, even when the NPC chooses a different action. Each decision can have multiple effects. Updating a goal or relationship means the model supplied an accepted value. It may be the same as the previous value.
 
 The study starts at 06:00 local time on the next world date. Town Square is the world root. The Swift connects the Harbour and Gull Island. Scheduled passages are independent of passenger decisions. Every half hour, all due residents get opportunities in groups of up to three, prioritized by longest wait with one initiator per location per group. Earlier studies retain their two- or four-hour schedules. This leaves other residents available for a private reply. All voluntary actions and replies use llama.cpp with live-qwen35. The world clock waits for inference, advances in half-hour increments for new observations, and checks exhaustion, travel, recovery and reflection. The app persists the timeline with the world state and stops advancing after 168 elapsed hours. Restarting a completed trial keeps the result available. Interrupting a running trial can skip unfinished turns in the current batch. Failed requests stay in the logs without invented replacement choices.
 
@@ -331,3 +398,38 @@ The admin-only history begins with a baseline on upgrade. Earlier successful NPC
 Use **Add to selection** repeatedly to follow a mix of characters, vehicles and specific objects. Tap a numbered chip to remove it. Select a city on the world map to open its buildings, homes and docked vehicles. **All locations** returns to the world view.
 
 Choose **From** and **Through** in world time. Use **Play**, **Pause** or the time slider to inspect positions and journeys. **Return to live** keeps the selection. Replay is local to the administrator’s browser and never changes the running world. Before full tracking began, the map combines earlier NPC positions with recorded vehicle journeys and the current layout of buildings. Missing object and player positions stay unavailable.
+
+
+## Running the Phase 21 Bellwater study
+
+This optional seven-day study adds work schedules and five supporting characters to the ten original residents. The supporting characters can hold clues, objects and commissions. Spontaneous conversations have no turn limit.
+
+**Requires the private, unused three-day Bellwater seed.** A new Greyhaven installation cannot substitute for it. Use the Python environment above for the preparation scripts. Each step writes a new directory. The seed includes admin authentication and saved model routes. Keep all copies private and start the model servers specified in those routes before launching the study.
+
+From the repository root, prepare a new run in a private directory outside the checkout. If you already have a prepared Phase 21 run, skip this block and set `RUN` to its absolute path. Starting an unfinished study advances it.
+
+```bash
+set -e
+umask 077
+read -r -p "Path to unused Bellwater seed: " original
+study=$(mktemp -d "$HOME/bellwater.XXXXXXXX")
+.venv/bin/python prepare_bellwater.py --archive "${original:?Seed required}" "$study/archive"
+.venv/bin/python prepare_shifts.py "$study/archive" "$study/shifts"
+.venv/bin/python prepare_dialogue.py "$study/shifts" "$study/seed"
+RUN="$study/run"
+cp -a "$study/seed" "$RUN"
+printf 'Run directory: %s\n' "$RUN"
+```
+
+Use the same terminal for the commands below. The regular launcher does not enable trial mode. Mount only the writable run copy.
+
+```bash
+podman build -t localhost/npc-studio:study -f Containerfile .
+podman run --rm --name npc-bellwater --network host --userns keep-id \
+  --user "$(id -u):$(id -g)" --cap-drop all --security-opt no-new-privileges \
+  -v "${RUN:?Set RUN to the trial copy}:/data:Z" \
+  -e STUDIO_TRIAL=1 -e STUDIO_TRIAL_PLAY=1 -e STUDIO_HOST=127.0.0.1 -e STUDIO_PORT=8784 \
+  localhost/npc-studio:study
+```
+
+Open [Watch](http://127.0.0.1:8784/watch), [Admin](http://127.0.0.1:8784/admin) or [Play](http://127.0.0.1:8784/play). Player participation changes the experiment. Omit `-e STUDIO_TRIAL_PLAY=1` for observation only. Stop with `podman stop npc-bellwater`. Keep the run directory to preserve the results.
