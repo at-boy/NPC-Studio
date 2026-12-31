@@ -26,7 +26,7 @@ const QuestData=(()=>{
         return QuestBook.stepLabel(s,options)||s.kind;
       });
       return {
-        title:spec.title,status:spec.status,source,chain:spec.chain||"",crossCity:!!spec.cross_city,
+        giverId:spec.giver??spec.issuer,title:spec.title,status:spec.status,source,chain:spec.chain||"",crossCity:!!spec.cross_city,
         starts:spec.starts??null,expires:spec.expires??null,requires:[],unlocks:[],records,steps,
         people:[...new Set(combined)].map(person),conditions:[],blockers:[...new Set(blockers)]
       };

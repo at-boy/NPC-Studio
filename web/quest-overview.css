@@ -5,7 +5,7 @@
 .qo-totals button{display:grid;text-align:left;gap:3px;padding:10px;border-top:4px solid var(--tone,var(--ink))}
 .qo-totals strong{font:26px var(--serif);font-variant-numeric:tabular-nums}
 .qo-totals button[aria-pressed=true]{background:var(--ink);color:var(--card)}
-.qo-controls{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end}
+.qo-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end}
 .qo-controls button{min-height:44px}
 .qo-grid{display:grid;grid-template-columns:minmax(220px,30%) minmax(0,1fr);align-items:start;gap:16px}
 .qo-left{position:sticky;top:14px}

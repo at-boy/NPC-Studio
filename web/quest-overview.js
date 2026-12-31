@@ -14,6 +14,18 @@ const QuestOverview=(()=>{
   const label=s=>s[0].toUpperCase()+s.slice(1);
   const badge=s=>el("span",label(s),"qo-badge qo-"+s);
   const hour=h=>"Hour "+Number(h.toFixed(2));
+  function characterQuests(nodes,actor,role){
+    if(!actor)return nodes;
+    return nodes.flatMap(n=>{
+      if(role!=="received"&&n.giverId===actor)return [n];
+      if(role==="given")return [];
+      const records=n.records.filter(q=>q.assignee===actor);
+      if(!records.length)return [];
+      // A commission can still be open while this person's assignment is completed.
+      const status=records.every(q=>q.status===records[0].status)?records[0].status:"mixed";
+      return [{...n,records,status}];
+    });
+  }
   function matches(n,filters){
     return (!filters.status||filters.status===n.status)
       &&(!filters.source||filters.source===n.source)
@@ -84,9 +96,15 @@ const QuestOverview=(()=>{
     const query=field("query","Search quests and characters","input");
     query.type="search";query.placeholder="Title, name or objective";
     const source=field("source","Source","select"),chain=field("chain","Storyline","select");
+    const actor=field("actor","Character","select"),role=field("role","Quest role","select");
+    role.append(new Option("Received","received"),new Option("Quest giver","given"),new Option("Either role","both"));
+    actor.id="qo-character";role.id="qo-role";
+    actor.oninput=role.oninput=()=>{scope();draw()};
     function clear(){
+      actor.value="";role.value="received";
       query.value=source.value=chain.value="";
       filters.query=filters.source=filters.chain=filters.status="";
+      scope();
     }
     controls.append(button("Clear filters",()=>{clear();draw()}));
     const grid=el("div","","qo-grid"),left=el("div","","qo-left"),right=el("div","","qo-right");
@@ -96,7 +114,7 @@ const QuestOverview=(()=>{
     const explanation=el("p","","hint");
     root.append(header,explanation,totals,controls,grid);
     panel.append(root);
-    let nodes=[],selected="",data,last="";
+    let allNodes=[],nodes=[],selected="",data,last="";
     function select(id,fromList=false){
       selected=id;
       if(!nodes.some(n=>n.id===id&&matches(n,filters)))clear();
@@ -124,27 +142,25 @@ const QuestOverview=(()=>{
       list.scrollTop=top;
       if(!preserveScroll&&(active.offsetTop<list.scrollTop||active.offsetTop+active.offsetHeight>list.scrollTop+list.clientHeight))
         list.scrollTop=active.offsetTop;
-      QuestTree.render(tree,nodes,n.id,select);
-      details(card,n,nodes,data,select,openCommission);
+      QuestTree.render(tree,allNodes,n.id,select);
+      details(card,n,allNodes,data,select,openCommission);
       if(reveal){
         if(fromList)active.focus({preventScroll:true});
         if(right.getBoundingClientRect().top<0||window.matchMedia("(max-width:760px)").matches)
           right.scrollIntoView({block:"start"});
       }
     }
-    return next=>{
-      data=next;
-      clock.textContent="World hour "+data.phase18.hours;
-      const fresh=QuestData.build(data);
-      const signature=JSON.stringify(fresh);
-      if(last===signature)return;
-      last=signature;nodes=fresh;
+    function scope(){
+      role.disabled=!actor.value;
+      nodes=characterQuests(allNodes,actor.value,role.value);
       const available=nodes.filter(n=>n.status==="available");
       const discoveries=available.filter(n=>n.source==="Discovery").length;
-      explanation.textContent="Each quest counts once, including unissued commissions."+
+      explanation.textContent=actor.value?
+        (role.value==="received"?"Showing personal journal statuses, including pending offers.":
+          "Quest givers include commissions still waiting to be offered.")+
+          " The tree keeps related quests visible. Following a link outside the filter clears it.":
+        "Each quest counts once, including unissued commissions."+
         (discoveries?" Of "+available.length+" available, "+discoveries+" require reading or examining an object.":"");
-      const focus=list.contains(document.activeElement);
-      const pressed=totals.contains(document.activeElement)?document.activeElement.value:null;
       totals.replaceChildren();
       const statuses=new Set(["","active","available","blocked","scheduled","completed",...nodes.map(n=>n.status)]);
       if(!statuses.has(filters.status))filters.status="";
@@ -160,10 +176,27 @@ const QuestOverview=(()=>{
         if(!values.includes(filters[key]))filters[key]="";
         input.value=filters[key];
       }
+    }
+    return next=>{
+      data=next;
+      clock.textContent="World hour "+data.phase18.hours;
+      const fresh=QuestData.build(data);
+      const people=data.quest_options.people;
+      const signature=JSON.stringify([fresh,people]);
+      if(last===signature)return;
+      last=signature;allNodes=fresh;
+      const focus=list.contains(document.activeElement);
+      const pressed=totals.contains(document.activeElement)?document.activeElement.value:null;
+      const id=actor.value;
+      const sorted=[...people].sort((a,b)=>a.name.localeCompare(b.name));
+      actor.replaceChildren(new Option("All characters",""),...sorted.map(p=>
+        new Option(p.name+" · "+(p.kind==="npc"?"NPC":"Player"),p.id)));
+      if(people.some(p=>p.id===id))actor.value=id;
+      scope();
       draw({poll:true});
       if(pressed!==null)[...totals.children].find(b=>b.value===pressed)?.focus({preventScroll:true});
       if(focus)list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
     };
   }
-  return {mount,matches};
+  return {mount,matches,characterQuests};
 })();
