@@ -60,6 +60,19 @@ const Atlas=(()=>{
     }
     return rows;
   }
+  // Count each recorded character once at the site and each enclosing location.
+  // A vessel underway starts its own path, independent of either port.
+  function population(positions){
+    const totals=new Map();
+    for(const row of positions.values()){
+      if(row.kind!=="NPC"&&row.kind!=="Player")continue;
+      for(const [id] of row.path){
+        if(!totals.has(id))totals.set(id,{NPC:0,Player:0});
+        totals.get(id)[row.kind]++;
+      }
+    }
+    return totals;
+  }
   function dayMinute(clock,at){
     const parts=Object.fromEntries(clock.formatToParts(new Date(at)).map(p=>[p.type,p.value]));
     return parts.year+"-"+parts.month+"-"+parts.day+"T"+parts.hour+":"+parts.minute;
@@ -96,6 +109,7 @@ const Atlas=(()=>{
         <small id="map-coverage"></small>
       </section>
       <div class="row"><strong id="map-title">World</strong><button id="map-back" hidden>All locations</button></div>
+      <small>Character totals include NPCs and players in nested locations, even when filters hide them.</small>
       <div class="atlas-sea"><div id="map-chart"></div></div>
       <div id="map-sailing" class="stack"></div>
       <section class="stack" id="map-roster"></section>
@@ -156,7 +170,7 @@ const Atlas=(()=>{
       el("back").onclick=()=>{site.value="";reset()};
       const pinId=row=>zoom===null?hub(row):row?.path.at(-1)?.[0];
       const cols=ports.size===1?1:Math.max(2,Math.min(Math.floor(w/170),Math.ceil(Math.sqrt(ports.size))));
-      const h=Math.ceil(ports.size/cols)*150,points=new Map();
+      const pitch=174,h=Math.ceil(ports.size/cols)*pitch,points=new Map();
       board.style.height=h+"px";
       board.style.setProperty("--atlas-width",Math.min(155,w/cols-14)+"px");
       const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -164,7 +178,7 @@ const Atlas=(()=>{
       board.replaceChildren(svg);
       let i=0;
       for(const key of ports.keys()){
-        points.set(key,[(i%cols+.5)*w/cols,(Math.floor(i/cols)+.5)*150]);i++;
+        points.set(key,[(i%cols+.5)*w/cols,(Math.floor(i/cols)+.5)*pitch]);i++;
       }
       function line(a,b,active){
         if(!a||!b)return;
@@ -195,16 +209,24 @@ const Atlas=(()=>{
       function marks(entries){
         return entries.map(([id])=>numbers.get(id)).filter(Boolean).sort((a,b)=>a-b).map(i=>"●"+i).join(" ");
       }
-      function pin(x,y,title,sub,cls,click){
+      const totals=population(positions);
+      function headcount(key){
+        const {NPC:n,Player:p}=totals.get(key)||{NPC:0,Player:0};
+        const total=n+p;
+        const count=node("span",total+(total===1?" character":" characters"),"atlas-count");
+        count.append(node("span",n+(n===1?" NPC":" NPCs")+" · "+p+(p===1?" player":" players")));
+        return count;
+      }
+      function pin(key,x,y,title,sub,cls,click){
         const b=node("button","","atlas-pin "+cls);b.type="button";
         b.style.left=x+"px";b.style.top=y+"px";
-        b.append(node("strong",title),node("small",sub));b.onclick=click;board.append(b);
+        b.append(node("strong",title),headcount(key),node("small",sub));b.onclick=click;board.append(b);
       }
       for(const [key,name] of ports){
         const here=current.filter(([,p])=>pinId(p)===key);
         const text=here.length===1?here[0][1].name:here.length&&selected.size?marks(here):here.length+" shown";
         const count=children.get(key)?.length||0;
-        pin(...points.get(key),name,text+(count?" · "+count+" inside":""),here.length?"populated":visited.has(key)?"visited":"",
+        pin(key,...points.get(key),name,text+(count?" · "+count+(count===1?" place":" places"):""),here.length?"populated":visited.has(key)?"visited":"",
           ()=>{site.value=site.value==="p:"+key?"":"p:"+key;reset()});
       }
       const fleet=el("sailing");
@@ -223,7 +245,7 @@ const Atlas=(()=>{
         const trip=node("button","","atlas-trip");
         const passengers=marks(current.filter(([,row])=>row.voyage&&row.path[0][0]===key));
         trip.append(node("strong",[passengers,p.path[0][1].split(" to ")[0],p.passage].filter(Boolean).join(" · ")),
-          node("small",local(j.start).replace("T"," ")+" → "+local(j.end).replace("T"," ")));
+          headcount(key),node("small",local(j.start).replace("T"," ")+" → "+local(j.end).replace("T"," ")));
         const track=node("progress","");track.value=f;track.max=1;track.setAttribute("aria-label","Journey progress");
         trip.append(track);trip.onclick=()=>follow("vehicle:"+key);fleet.append(trip);
       }
@@ -405,5 +427,5 @@ const Atlas=(()=>{
     observer.observe(el("chart"));
     body.refresh();
   }
-  return {mount,describe,indexHistory,replay,worldTime};
+  return {mount,describe,indexHistory,replay,worldTime,population};
 })();

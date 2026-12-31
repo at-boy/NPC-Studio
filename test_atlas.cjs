@@ -35,3 +35,33 @@ test('world clock independent of viewer zone, invalid daylight-saving times reje
   assert.equal(Atlas.worldTime(c,'2026-12-31T09:00'),time('09:00'));
   assert.ok(Number.isNaN(Atlas.worldTime(c,'2026-03-29T02:30')));
 });
+
+test('population includes players and nested NPCs without counting inventory or vehicles',()=>{
+  const rows=new Map([
+    ['person:a',{kind:'NPC',path:[['g','Glassport'],['inn','Inn'],['room','Room']]}],
+    ['person:b',{kind:'Player',...dock}],
+    ['person:c',{kind:'Player',path:[['','Town Square']]}],
+    ['vehicle:b',{kind:'Vehicle',...dock}],
+    ['item:book',{kind:'Object',...dock}],
+    ['stock:coin',{kind:'Supply',qty:200,...dock}]
+  ]);
+  const totals=Atlas.population(rows);
+  assert.equal(totals.get('g').NPC,1);
+  assert.equal(totals.get('g').Player,1);
+  assert.equal(totals.get('inn').NPC,1);
+  assert.equal(totals.get('room').Player,0);
+  assert.equal(totals.get('').Player,1);
+});
+
+test('passengers count at the correct port only while docked during replay',()=>{
+  const atDock={kind:'Player',path:[...dock.path,...boat.path]};
+  const sailing={kind:'Player',...trip};
+  const arrived={kind:'Player',path:[...quay.path,...boat.path]};
+  const idx=Atlas.indexHistory([event('person:p','16:00',atDock,sailing,1),event('person:p','17:00',sailing,arrived,2)]);
+  const s={...state,start:new Date(state.start).toISOString(),current:{'person:p':arrived}};
+  const frame=h=>Atlas.population(Atlas.replay(s,idx,time(h)));
+  assert.equal(frame('15:00').get('g').Player,1);
+  assert.equal(frame('16:30').get('b').Player,1);
+  assert.equal(frame('16:30').size,1);
+  assert.equal(frame('17:00').get('q').Player,1);
+});

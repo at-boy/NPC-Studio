@@ -29,3 +29,5 @@
 #map-chips button:not(:last-child){border-radius:22px;color:#234661;background:#ebf1f3;border-color:#aec6ce;overflow-wrap:anywhere}
 #map-title,#map-coverage{overflow-wrap:anywhere}
 #map-chart .atlas-pin{max-width:var(--atlas-width,155px)}
+.atlas-count{display:grid;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.35}
+.atlas-count>span{font-size:11px;font-weight:500}
